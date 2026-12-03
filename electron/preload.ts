@@ -64,6 +64,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 应用信息
   app: {
     getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
+    getSystemLocale: (): Promise<string> => ipcRenderer.invoke('app:getSystemLocale'),
+    getSystemLocaleSync: (): string => ipcRenderer.sendSync('app:getSystemLocaleSync'),
     relaunch: (): Promise<void> => ipcRenderer.invoke('app:relaunch'),
     restart: (): Promise<void> => ipcRenderer.invoke('app:restart'),
     openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:openExternal', url)

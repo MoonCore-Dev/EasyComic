@@ -20,6 +20,8 @@ export default function ComicGrid({ children, className }: ComicGridProps) {
     gap: `${gap}px`,
     paddingRight: `${reservedRight}px`,
     '--card-scale': scale,
+    // 供拖拽插入指示线精确定位到两列之间的中点
+    '--grid-gap': `${gap}px`,
   } as CSSProperties
 
   return (

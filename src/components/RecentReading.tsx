@@ -3,6 +3,7 @@ import type { Comic } from '../types/comic'
 import { useToast } from '../store/toast'
 import { usePersisted } from '../comic/usePersisted'
 import { useHomeSettings } from '../comic/useHomeSettings'
+import { useI18n, useT, type TFn } from '../i18n'
 import { CoverResolver } from './CoverResolver'
 import ComicGrid from './ComicGrid'
 import BackdropLayer from './BackdropLayer'
@@ -22,7 +23,7 @@ interface ContextMenuState {
   comicId: string
 }
 
-function formatLastRead(timestamp: number): string {
+function formatLastRead(timestamp: number, t: TFn, locale: string): string {
   if (!timestamp) return ''
   const now = Date.now()
   const diff = now - timestamp
@@ -30,12 +31,11 @@ function formatLastRead(timestamp: number): string {
   const hour = 60 * minute
   const day = 24 * hour
 
-  if (diff < minute) return '刚刚'
-  if (diff < hour) return `${Math.floor(diff / minute)} 分钟前`
-  if (diff < day) return `${Math.floor(diff / hour)} 小时前`
-  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`
-  const d = new Date(timestamp)
-  return `${d.getMonth() + 1}月${d.getDate()}日`
+  if (diff < minute) return t('recent.justNow')
+  if (diff < hour) return t('recent.minutesAgo', { count: Math.floor(diff / minute) })
+  if (diff < day) return t('recent.hoursAgo', { count: Math.floor(diff / hour) })
+  if (diff < 7 * day) return t('recent.daysAgo', { count: Math.floor(diff / day) })
+  return new Date(timestamp).toLocaleDateString(locale, { month: 'short', day: 'numeric' })
 }
 
 function InfoTip({
@@ -44,6 +44,7 @@ function InfoTip({
   hideTime: boolean
   onHideTimeChange: (v: boolean) => void
 }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -69,7 +70,7 @@ function InfoTip({
     <div className="recent-info-wrap" ref={ref}>
       <div
         className="recent-info-icon"
-        title="显示选项"
+        title={t('recent.displayOptions')}
         onClick={() => setOpen((v) => !v)}
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
@@ -80,14 +81,14 @@ function InfoTip({
       </div>
       {open && (
         <div className="recent-info-tip">
-          <div className="recent-info-section">此界面只显示已经阅读过的漫画</div>
+          <div className="recent-info-section">{t('recent.onlyRead')}</div>
           <label className="recent-info-check">
             <input
               type="checkbox"
               checked={hideTime}
               onChange={(e) => onHideTimeChange(e.target.checked)}
             />
-            <span>隐藏最近阅读时间</span>
+            <span>{t('recent.hideTime')}</span>
           </label>
         </div>
       )}
@@ -96,6 +97,7 @@ function InfoTip({
 }
 
 function RecentReading({ comics, onOpenComic, onRequestImport, onClearFromRecent }: RecentReadingProps) {
+  const { t, locale } = useI18n()
   const { settings: homeSettings } = useHomeSettings()
   // 隐藏时间的勾选项（持久化）
   const { value: hideTime, setValue: setHideTime } = usePersisted<boolean>('easycomic:recent-hide-time', false)
@@ -137,10 +139,10 @@ function RecentReading({ comics, onOpenComic, onRequestImport, onClearFromRecent
   const handleClear = async (comicId: string) => {
     const comic = comics.find(c => c.id === comicId)
     const ok = await showConfirm({
-      title: '移除阅读记录',
-      message: `确认将「${comic?.title ?? '此漫画'}」从最近阅读中移除？\n(再次阅读后会重新出现在列表中)`,
-      confirmText: '移除',
-      cancelText: '取消',
+      title: t('recent.removeTitle'),
+      message: t('recent.removeMessage', { title: comic?.title ?? t('common.thisComic') }),
+      confirmText: t('common.remove'),
+      cancelText: t('common.cancel'),
       dismissibleId: 'remove-recent'
     })
     if (ok) {
@@ -157,11 +159,11 @@ function RecentReading({ comics, onOpenComic, onRequestImport, onClearFromRecent
           <path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       </div>
-      <p className="library-empty-text">还没有阅读记录</p>
-      <p className="library-empty-hint">打开一本漫画开始阅读吧</p>
+      <p className="library-empty-text">{t('recent.emptyTitle')}</p>
+      <p className="library-empty-hint">{t('recent.emptyHint')}</p>
       {onRequestImport && (
         <button className="library-empty-btn" onClick={onRequestImport}>
-          前往书库
+          {t('recent.goLibrary')}
         </button>
       )}
     </div>
@@ -171,7 +173,7 @@ function RecentReading({ comics, onOpenComic, onRequestImport, onClearFromRecent
     <div className="library">
       <BackdropLayer comic={hoveredComic} enabled={homeSettings.backdropBlurEnabled} />
       <div className="library-toolbar">
-        <div className="library-toolbar-title">最近阅读 <span className="library-count">{readComics.length}</span></div>
+        <div className="library-toolbar-title">{t('recent.title')} <span className="library-count">{readComics.length}</span></div>
         <div className="library-toolbar-actions">
           <InfoTip hideTime={!!hideTime} onHideTimeChange={setHideTime} />
         </div>
@@ -213,14 +215,14 @@ function RecentReading({ comics, onOpenComic, onRequestImport, onClearFromRecent
                 {comic.pageCount > 0 && (
                   <div className="comic-meta">
                     {comic.progress >= 1 ? (
-                      <span className="comic-badge-done">已读完</span>
+                      <span className="comic-badge-done">{t('library.done')}</span>
                     ) : comic.progress > 0 ? (
                       <span className="comic-badge-progress">
                         {Math.round(comic.progress * 100)}%
                       </span>
                     ) : null}
                     {!hideTime && comic.lastReadAt > 0 && (
-                      <span>{formatLastRead(comic.lastReadAt)}</span>
+                      <span>{formatLastRead(comic.lastReadAt, t, locale)}</span>
                     )}
                   </div>
                 )}
@@ -244,7 +246,7 @@ function RecentReading({ comics, onOpenComic, onRequestImport, onClearFromRecent
               <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
               <line x1="9" y1="9" x2="15" y2="15" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
-            从最近阅读中移除
+            {t('recent.removeAction')}
           </button>
         </div>
       )}

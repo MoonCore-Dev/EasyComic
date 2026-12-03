@@ -1,6 +1,6 @@
 {
   "name": "easy-comic",
-  "version": "1.2.2",
+  "version": "2.0.0",
   "description": "A comic reader built with Electron + React + TypeScript",
   "author": "MoonCore-Dev",
   "main": "dist-electron/main.js",
@@ -18,7 +18,8 @@
     "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "tar-stream": "^3.2.0"
+    "tar-stream": "^3.2.0",
+    "utif": "^3.1.0"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",
@@ -59,7 +60,11 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "runAfterFinish": true
     }
   },
   "allowScripts": {}

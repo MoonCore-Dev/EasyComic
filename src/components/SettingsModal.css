@@ -200,6 +200,16 @@
   gap: 16px;
 }
 
+.settings-modal .settings-row-zoom {
+  align-items: flex-start;
+}
+
+.settings-modal .settings-row-zoom > .settings-label {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+}
+
 .settings-label {
   font-size: 13px;
   color: var(--text-secondary, #B0B4BC);
@@ -211,6 +221,21 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* 缩放：加减和数值第一行，重置固定第二行 */
+.settings-btns-zoom {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.settings-btn-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .settings-btn {
@@ -444,3 +469,24 @@
   filter: brightness(1.08);
 }
 
+
+
+/* 界面语言下拉：深色主题 + 自适应宽度（适配德语/俄语等长文案） */
+.settings-select {
+  background: rgba(233, 232, 239, 0.06);
+  border: 1px solid rgba(233, 232, 239, 0.14);
+  color: #E9E8EF;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+  outline: none;
+  min-width: 170px;
+  max-width: 280px;
+}
+.settings-select option {
+  background: #2A2C2E;
+  color: #E9E8EF;
+}
+.settings-select:focus {
+  border-color: rgba(107, 138, 254, 0.6);
+}

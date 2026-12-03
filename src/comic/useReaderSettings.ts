@@ -28,6 +28,8 @@ export interface ReaderSettings {
   hideScrollbar: boolean
   /** 滚轮/方向键翻页逻辑：downNext=向下滚/下键下一页，upNext=向上滚/上键下一页 */
   wheelScrollDirection: WheelScrollDirection
+  /** 滚动（条漫）模式下方向键的单次滚动距离（px，40~2000） */
+  stitchScrollStep: number
 }
 
 const SETTINGS_KEY = 'easycomic:reader-settings'
@@ -38,10 +40,11 @@ const defaultSettings: ReaderSettings = {
   pageOrder: 'normal',
   pageFill: 'contain',
   zoomPage: 1,
-  zoomStitch: 0.5,
+  zoomStitch: 1,
   showPageNumber: true,
   hideScrollbar: false,
-  wheelScrollDirection: 'downNext'
+  wheelScrollDirection: 'downNext',
+  stitchScrollStep: 200
 }
 
 function migrateFromLegacy(raw: ReaderSettings): ReaderSettings {
@@ -64,10 +67,15 @@ function clampZoom(mode: ReadingMode, value: number): number {
   return Math.round(clamped * 100) / 100
 }
 
-/** 合并默认值 + 迁移 */
+/** 合并默认值 + 迁移 + 数值裁剪 */
 function normalize(raw: ReaderSettings | null): ReaderSettings {
   if (!raw) return defaultSettings
-  return { ...defaultSettings, ...migrateFromLegacy(raw) }
+  const merged = { ...defaultSettings, ...migrateFromLegacy(raw) }
+  const step = Number(merged.stitchScrollStep)
+  merged.stitchScrollStep = Number.isFinite(step)
+    ? Math.max(40, Math.min(2000, Math.round(step)))
+    : defaultSettings.stitchScrollStep
+  return merged
 }
 
 export type ReaderUpdateFn = <K extends keyof ReaderSettings>(key: K, value: ReaderSettings[K]) => void

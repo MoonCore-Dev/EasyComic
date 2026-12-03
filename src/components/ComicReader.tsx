@@ -7,6 +7,7 @@ import { useAutoPlaySettings } from '../comic/useAutoPlaySettings'
 import { CoverResolver } from './CoverResolver'
 import { createDemoPage } from '../comic/useComicLibrary'
 import { flushPendingWrites } from '../comic/usePersisted'
+import { useI18n, useT } from '../i18n'
 import CustomScrollbar from './CustomScrollbar'
 import './ComicReader.css'
 
@@ -34,6 +35,21 @@ interface ComicReaderProps {
 // ─── 点击区域判定常量 ───
 const PAGE_TURN_X = 0.32
 
+/** 阅读设置面板的最低宽度；实际宽度会按当前语言内容自动撑开 */
+const SETTINGS_PANEL_MIN_WIDTH: Record<string, number> = {
+  'zh-CN': 280,
+  'zh-TW': 280,
+  'en-US': 320,
+  'ja-JP': 320,
+  'ko-KR': 300,
+  'es-ES': 360,
+  'fr-FR': 350,
+  'de-DE': 380,
+  'it-IT': 360,
+  'pt-BR': 360,
+  'ru-RU': 370
+}
+
 type ClickZone = 'center' | 'left' | 'right' | 'dead'
 
 function getClickZone(xRatio: number, _yRatio: number): ClickZone {
@@ -43,17 +59,17 @@ function getClickZone(xRatio: number, _yRatio: number): ClickZone {
 }
 
 /** 加载失败/占位页（SVG） */
-function placeholderDataUrl(name: string): string {
+function placeholderDataUrl(name: string, label: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
     <rect width="800" height="1200" fill="#2A2A2E"/>
-    <text x="400" y="600" text-anchor="middle" font-size="22" fill="#888">加载失败</text>
+    <text x="400" y="600" text-anchor="middle" font-size="22" fill="#888">${label}</text>
     <text x="400" y="640" text-anchor="middle" font-size="13" fill="#666">${name}</text>
   </svg>`
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
 
 // ─── 单页插槽：已加载显示图片，未加载显示占位，失败可点击重试 ───
-const PageSlot = memo(function PageSlot({ dataUrl, index, name, zoom, isStitch, fill, failed, onRetry, onImgLoad, slotHeight, showImage }: {
+const PageSlot = memo(function PageSlot({ dataUrl, index, name, zoom, isStitch, fill, failed, onRetry, onImgLoad, onAspect, slotHeight, showImage }: {
   dataUrl: string | null
   index: number
   name: string
@@ -63,11 +79,14 @@ const PageSlot = memo(function PageSlot({ dataUrl, index, name, zoom, isStitch, 
   failed?: boolean
   onRetry?: (index: number) => void
   onImgLoad?: () => void
-  /** 拼接模式每页固定高度（px），占位/加载/失败完全一致，杜绝加载时布局漂移 */
+  /** 拼接模式：图片加载完成上报真实宽高比（宽/高），用于自然高度布局 */
+  onAspect?: (index: number, aspect: number) => void
+  /** 拼接模式每页高度（px） */
   slotHeight?: number
   /** 拼接模式：是否挂载 <img>（视口外不挂载，限流） */
   showImage?: boolean
 }) {
+  const t = useT()
   if (isStitch) {
     const h = slotHeight ? `${slotHeight}px` : undefined
     const style: React.CSSProperties = { width: `${zoom * 100}%`, height: h, flexShrink: 0 }
@@ -76,21 +95,34 @@ const PageSlot = memo(function PageSlot({ dataUrl, index, name, zoom, isStitch, 
       return <div className="reader-stitch-page" style={style} />
     }
     if (failed) {
-      return <div className="reader-stitch-failed" style={style} onClick={() => onRetry?.(index)}><span>加载失败，点击重试</span></div>
+      return <div className="reader-stitch-failed" style={style} onClick={() => onRetry?.(index)}><span>{t('reader.loadFailedRetry')}</span></div>
     }
     if (!dataUrl) {
-      return <div className="reader-stitch-placeholder" style={style}><span>加载中…</span></div>
+      return <div className="reader-stitch-placeholder" style={style}><span>{t('reader.loading')}</span></div>
     }
     return (
       <div className="reader-stitch-page" style={style}>
-        <img className="reader-stitch-img" src={dataUrl} alt={name} draggable={false} decoding="async" onLoad={onImgLoad} />
+        <img
+          className="reader-stitch-img"
+          src={dataUrl}
+          alt={name}
+          draggable={false}
+          decoding="async"
+          onLoad={(e) => {
+            onImgLoad?.()
+            const img = e.currentTarget
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              onAspect?.(index, img.naturalWidth / img.naturalHeight)
+            }
+          }}
+        />
       </div>
     )
   }
   if (!dataUrl) {
     return (
       <div className="reader-page-img reader-page-placeholder" style={{ transform: `scale(${zoom})` }}>
-        <span>加载中…</span>
+        <span>{t('reader.loading')}</span>
       </div>
     )
   }
@@ -98,7 +130,7 @@ const PageSlot = memo(function PageSlot({ dataUrl, index, name, zoom, isStitch, 
   if (failed) {
     return (
       <div className="reader-page-img reader-page-failed" style={{ transform: `scale(${zoom})` }} onClick={() => onRetry?.(index)}>
-        <span>加载失败，点击重试</span>
+        <span>{t('reader.loadFailedRetry')}</span>
       </div>
     )
   }
@@ -302,7 +334,8 @@ function ComicReader({
   comics, currentComicId, onOpenComic, onPageChange,
   alwaysShowDebugPanel = false
 }: ComicReaderProps) {
-  const { settings, update, currentZoom, adjustZoom, resetZoom } = useReaderSettings()
+  const t = useT()
+  const { settings, update, setSettings, currentZoom, adjustZoom, resetZoom } = useReaderSettings()
   const {
     settings: autoPlaySettings,
     setPageFlipIntervalMs,
@@ -349,6 +382,9 @@ function ComicReader({
   pageCountRef.current = pageCount
   const settingsModeRef = useRef(settings.mode)
   settingsModeRef.current = settings.mode
+  // 供滚轮/捏合缩放读取最新设置（避免闭包陈旧）
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
   const isDemoRef = useRef(isDemo)
   isDemoRef.current = isDemo
   const comicRef = useRef(comic)
@@ -390,7 +426,7 @@ function ComicReader({
     const demo = isDemoRef.current
     const a = apiRef.current
     const c = comicRef.current
-    const t = titleRef.current
+    const demoTitle = titleRef.current
     if (index < 0 || index >= pc) return Promise.resolve()
     if (!force && pagesDataRef.current[index]) return Promise.resolve()
     if (inFlightRef.current.has(index)) return Promise.resolve()
@@ -403,10 +439,10 @@ function ComicReader({
         try {
           let dataUrl: string | null
           if (demo) {
-            dataUrl = createDemoPage(c?.title ?? t, index + 1, pc, c?.coverDataUrl)
+            dataUrl = createDemoPage(c?.title ?? demoTitle, index + 1, pc, c?.coverDataUrl, t)
           } else {
             const timeout = new Promise<ComicPage | null>((_, reject) =>
-              setTimeout(() => reject(new Error('加载超时（10s）')), 10000)
+              setTimeout(() => reject(new Error(t('reader.loadTimeout'))), 10000)
             )
             const page = await Promise.race([a.loadPage(src, index), timeout])
             dataUrl = page?.dataUrl ?? null
@@ -432,8 +468,8 @@ function ComicReader({
             setLastError({ index, msg, time: Date.now() })
             // 加载失败时自动显示诊断面板，方便用户排查
             setDebugPanel(true)
-            if (pagesDataRef.current[index] !== placeholderDataUrl(`page-${index + 1}`)) {
-              pagesDataRef.current[index] = placeholderDataUrl(`page-${index + 1}`)
+            if (pagesDataRef.current[index] !== placeholderDataUrl(`page-${index + 1}`, t('reader.loadFailed'))) {
+              pagesDataRef.current[index] = placeholderDataUrl(`page-${index + 1}`, t('reader.loadFailed'))
               forceUpdate()
             }
             if (!failedRef.current.has(index)) {
@@ -448,7 +484,7 @@ function ComicReader({
       inFlightRef.current.delete(index)
       forceUpdate()
     })
-  }, [forceUpdate, refreshFailed])
+  }, [forceUpdate, refreshFailed, t])
 
   // 强制重新加载某一页（点击"加载失败·重试"时调用）
   const retryPage = useCallback((index: number) => {
@@ -643,12 +679,73 @@ function ComicReader({
   const seekingRef = useRef(false)
   // 进度条拖动：延迟提交目标页，避免拖动过程中每像素都触发加载
   const seekTimeoutRef = useRef<number | null>(null)
-  // ─── 拼接模式：窗口化渲染 + 固定高度槽位（根除加载漂移 & 切模式卡顿）───
-  const STITCH_ASPECT = 0.7 // 宽:高（漫画页通用比例），用于由容器宽度推算固定页高
-  const [slotH, setSlotH] = useState(0)          // 每页固定高度（px），占位/加载/失败完全一致
-  const slotHRef = useRef(0)
+  // ─── 拼接模式：窗口化渲染 + 逐页自然高度（图宽固定、图高按原图比例）───
+  const FALLBACK_ASPECT = 0.7 // 未知页的占位比例（加载完成后自动校正）
+  const [contentW, setContentW] = useState(0)
+  const contentWRef = useRef(0)
+  /** 每页原始宽高比（w/h）；未测量时用 FALLBACK_ASPECT */
+  const aspectRef = useRef<number[]>([])
+  const [aspectVersion, setAspectVersion] = useState(0)
   const [view, setView] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
-  const prevSlotHRef = useRef(0)
+
+  /** 依据 内容宽 + 缩放 + 每页真实比例 计算每页高度与前缀偏移（自然图高） */
+  const stitchLayout = useMemo(() => {
+    const pc = Math.max(0, pageCount)
+    const pageW = Math.max(1, contentW) * zoom
+    const heights = new Array<number>(pc)
+    const offsets = new Array<number>(pc + 1)
+    offsets[0] = 0
+    for (let i = 0; i < pc; i++) {
+      const raw = aspectRef.current[i]
+      const aspect = raw && raw > 0.01 ? raw : FALLBACK_ASPECT
+      const h = Math.max(120, Math.round(pageW / aspect))
+      heights[i] = h
+      offsets[i + 1] = offsets[i] + h
+    }
+    return { heights, offsets, total: offsets[pc] ?? 0 }
+  }, [pageCount, contentW, zoom, aspectVersion])
+  const stitchLayoutRef = useRef(stitchLayout)
+  stitchLayoutRef.current = stitchLayout
+  const prevLayoutRef = useRef<{ heights: number[]; offsets: number[]; total: number } | null>(null)
+
+  /** 按滚动位置查所在页（offsets 二分查找） */
+  const pageFromPos = useCallback((pos: number, offsets: number[]) => {
+    const last = offsets.length - 2
+    if (last < 0) return 0
+    let lo = 0
+    let hi = last
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (offsets[mid] <= pos) lo = mid
+      else hi = mid - 1
+    }
+    return Math.max(0, Math.min(last, lo))
+  }, [])
+
+  /** 图片加载完成：记录真实宽高比，触发布局重算 */
+  const handleStitchAspect = useCallback((index: number, aspect: number) => {
+    if (!Number.isFinite(aspect) || aspect <= 0.01) return
+    if (Math.abs((aspectRef.current[index] ?? 0) - aspect) < 0.001) return
+    aspectRef.current[index] = aspect
+    setAspectVersion((v) => v + 1)
+  }, [])
+
+  // ─── 长图内存优化：释放远离视口的页 dataURL（主进程仍有缓存，滚回可再取）───
+  useEffect(() => {
+    if (settings.mode !== 'stitch') return
+    const pc = pageCountRef.current
+    if (pc <= 0) return
+    const keepFrom = Math.max(0, view.start - 6)
+    const keepTo = Math.min(pc - 1, view.end + 6)
+    let changed = false
+    for (let i = 0; i < pc; i++) {
+      if ((i < keepFrom || i > keepTo) && pagesDataRef.current[i]) {
+        pagesDataRef.current[i] = null
+        changed = true
+      }
+    }
+    if (changed) forceUpdate()
+  }, [settings.mode, view.start, view.end, forceUpdate])
 
   // ─── 翻页逻辑 ───
   const step = settings.mode === 'double' ? 2 : 1
@@ -668,9 +765,9 @@ function ComicReader({
     }
     setPageIndex(t)
     if (settings.mode === 'stitch') {
-      // 页高固定，直接按页码定位（立即定位，无缓动）
-      const sh = slotHRef.current || 1
-      scrollerRef.current?.scrollToImmediate(t * sh)
+      // 按该页在自然高度布局中的起始偏移定位（立即定位，无缓动）
+      const offsets = stitchLayoutRef.current.offsets
+      scrollerRef.current?.scrollToImmediate(offsets[t] ?? 0)
     }
   }, [pageCount, settings.mode, settings.animation, isJapanese])
 
@@ -734,7 +831,52 @@ function ComicReader({
   }, [])
 
   // ─── 点击区域处理 ───
+  // ─── 双指捏合缩放（触摸屏 / 触控笔；Ctrl+滚轮缩放另行处理）───
+  const pinchRef = useRef({ pointers: new Map<number, { x: number; y: number }>(), startDist: 0, startZoom: 1, active: false })
+  const suppressStageClickRef = useRef(false)
+
+  const onStagePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse') return
+    const p = pinchRef.current
+    p.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (p.pointers.size === 2) {
+      const pts = Array.from(p.pointers.values())
+      p.startDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1
+      p.startZoom = settings.mode === 'stitch' ? settings.zoomStitch : settings.zoomPage
+      p.active = true
+    }
+  }, [settings.mode, settings.zoomStitch, settings.zoomPage])
+
+  const onStagePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const p = pinchRef.current
+    if (!p.pointers.has(e.pointerId)) return
+    p.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (!p.active || p.pointers.size < 2) return
+    e.preventDefault()
+    const pts = Array.from(p.pointers.values())
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1
+    const raw = p.startZoom * (dist / p.startDist)
+    const maxZoom = settings.mode === 'stitch' ? 4 : 1
+    const z = Math.max(0.25, Math.min(maxZoom, Math.round(raw * 100) / 100))
+    setSettings((prev) => (
+      settings.mode === 'stitch' ? { ...prev, zoomStitch: z } : { ...prev, zoomPage: z }
+    ))
+    bumpZoomToastRef.current()
+  }, [settings.mode, setSettings])
+
+  const onStagePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const p = pinchRef.current
+    p.pointers.delete(e.pointerId)
+    if (p.active) {
+      // 捏合结束后短暂抑制 click，避免误触发翻页/切换工具条
+      suppressStageClickRef.current = true
+      window.setTimeout(() => { suppressStageClickRef.current = false }, 350)
+    }
+    if (p.pointers.size < 2) p.active = false
+  }, [])
+
   const handleStageClick = useCallback((e: React.MouseEvent) => {
+    if (suppressStageClickRef.current) return
     const rect = e.currentTarget.getBoundingClientRect()
     const x = (e.clientX - rect.left) / rect.width
     const y = (e.clientY - rect.top) / rect.height
@@ -795,6 +937,25 @@ function ComicReader({
       const rightKey = isJapanese ? 'ArrowLeft' : 'ArrowRight'
       const isDownNext = settings.wheelScrollDirection === 'downNext'
 
+      // 滚动（条漫）模式：方向键按「滚动步长」上下滚动，PageUp/PageDown/空格整屏
+      if (settings.mode === 'stitch') {
+        const s = scrollerRef.current
+        const stepPx = Math.max(40, settings.stitchScrollStep || 200)
+        const vh = stitchRef.current?.clientHeight ?? 0
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+          e.preventDefault(); s?.scrollBy(stepPx); return
+        }
+        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+          e.preventDefault(); s?.scrollBy(-stepPx); return
+        }
+        if (e.key === 'PageDown' || e.key === ' ') {
+          e.preventDefault(); s?.scrollBy(Math.max(200, vh * 0.9)); return
+        }
+        if (e.key === 'PageUp') {
+          e.preventDefault(); s?.scrollBy(-Math.max(200, vh * 0.9)); return
+        }
+      }
+
       if (e.key === leftKey || e.key === 'PageUp') {
         e.preventDefault(); goPrev()
       } else if (e.key === rightKey || e.key === 'PageDown' || e.key === ' ') {
@@ -811,7 +972,7 @@ function ComicReader({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [goNext, goPrev, onClose, pageCount, isJapanese, settings.wheelScrollDirection, adjustZoom, resetZoom, miniLibOpen, gridLibOpen, settingsOpen])
+  }, [goNext, goPrev, onClose, pageCount, isJapanese, settings.mode, settings.wheelScrollDirection, settings.stitchScrollStep, adjustZoom, resetZoom, miniLibOpen, gridLibOpen, settingsOpen])
 
   // ─── 自动连播：进入漫画默认关闭；速度值持久化，开关状态不持久化 ───
   useEffect(() => {
@@ -862,27 +1023,22 @@ function ComicReader({
   }, [autoPlayEnabled, settings.mode, autoPlaySettings.pageFlipIntervalMs, autoPlaySettings.scrollSpeedPxPerSecond, goNext])
 
   // ═══ 缩放时 stitch 滚动锚点保持 ═══
-  // 由 slotH 变化时的 useLayoutEffect 按 lastRatioRef 比例重新定位，无需此处处理
+  // 由 stitchLayout 变化时的 useLayoutEffect 按锚点重新定位，无需此处处理
 
   // ─── 统一滚轮处理 ───
   const wheelAccumRef = useRef(0)
   const wheelLastTsRef = useRef(0)
   const zoomAccumRef = useRef(0)
+  // 鼠标滚轮：每累积 100px 的 deltaY 精确缩放 1%（保持原有手感）
+  const ZOOM_STEP_PX = 100
+  // 触控板 pinch 的单次 deltaY 通常远小于鼠标滚轮（判别阈值）
+  const PINCH_DELTA_THRESHOLD = 50
 
   const WHEEL_PER_PAGE = 90
   const WHEEL_MIN_GAP_MS = 60
   const WHEEL_MAX_STEP = 3
-  // 每累积 ZOOM_STEP_PX 的 deltaY 精确缩放 1%（离散步长，保证来回一致、始终落在整数百分比）
-  const ZOOM_STEP_PX = 100
 
   useEffect(() => {
-    // ctrl/cmd + 滚轮：离散 ±1% 步长缩放
-    const applyZoom = (delta: number) => {
-      if (delta === 0) return
-      adjustZoom(delta)
-      bumpZoomToastRef.current()
-    }
-
     const tryConsumePage = (force: boolean) => {
       const now = Date.now()
       if (!force && now - wheelLastTsRef.current < WHEEL_MIN_GAP_MS) return
@@ -925,12 +1081,29 @@ function ComicReader({
         e.preventDefault()
         e.stopPropagation()
         if ('stopImmediatePropagation' in e) (e as any).stopImmediatePropagation()
-        // 离散累加：向下滚(deltaY>0)缩小，向上滚(deltaY<0)放大
-        zoomAccumRef.current += e.deltaY
-        const steps = Math.trunc(zoomAccumRef.current / ZOOM_STEP_PX)
-        if (steps !== 0) {
-          zoomAccumRef.current -= steps * ZOOM_STEP_PX
-          applyZoom(-steps * 0.01)
+        const dy = e.deltaY
+        if (dy === 0) return
+        if (Math.abs(dy) >= PINCH_DELTA_THRESHOLD) {
+          // 鼠标滚轮：恢复原行为——每累积 100px 缩放 1%
+          zoomAccumRef.current += dy
+          const steps = Math.trunc(zoomAccumRef.current / ZOOM_STEP_PX)
+          if (steps !== 0) {
+            zoomAccumRef.current -= steps * ZOOM_STEP_PX
+            adjustZoom(-steps * 0.01)
+            bumpZoomToastRef.current()
+          }
+        } else {
+          // 触控板捏合：小增量 → 指数连续缩放（一次捏合即可明显放大/缩小）
+          const cur0 = settingsRef.current
+          const isStitch = cur0.mode === 'stitch'
+          const cur = isStitch ? cur0.zoomStitch : cur0.zoomPage
+          const maxZoom = isStitch ? 4 : 1
+          const raw = cur * Math.exp(-dy * 0.005)
+          const next = Math.max(0.25, Math.min(maxZoom, Math.round(raw * 1000) / 1000))
+          if (next !== cur) {
+            setSettings((prev) => (isStitch ? { ...prev, zoomStitch: next } : { ...prev, zoomPage: next }))
+            bumpZoomToastRef.current()
+          }
         }
         return
       }
@@ -985,7 +1158,7 @@ function ComicReader({
       window.removeEventListener('wheel', onWheel, { capture: true })
       if (rafPage !== null) window.cancelAnimationFrame(rafPage)
     }
-  }, [settings.mode, settings.wheelScrollDirection, goNext, goPrev, adjustZoom])
+  }, [settings.mode, settings.wheelScrollDirection, goNext, goPrev, adjustZoom, setSettings])
 
   // ─── 页码变更 & 卸载时保存进度 ───
   useEffect(() => {
@@ -1029,10 +1202,10 @@ function ComicReader({
       }
     }
 
-    // 进度条：按"视口顶部页"计算（页码式）。页高固定后偏移线性 → floor(pos / slotH)。
+    // 进度条：按"视口顶部页"计算（页码式）。自然高度布局 → offsets 二分定位。
     const pc = pageCountRef.current
-    const sh = slotHRef.current || 1
-    const topPage = pc > 0 ? Math.max(0, Math.min(pc - 1, Math.floor(pos / sh))) : 0
+    const layout = stitchLayoutRef.current
+    const topPage = pc > 0 ? Math.min(pc - 1, pageFromPos(pos, layout.offsets)) : 0
     const pageProgress = pc > 1 ? topPage / (pc - 1) : 0
     const pct = Math.round(pageProgress * 100)
     if (progressFillRef.current) progressFillRef.current.style.width = `${pct}%`
@@ -1046,12 +1219,11 @@ function ComicReader({
     // 页码 + 可视窗口随滚动位置更新（替代旧的 onScroll 派生）
     // enteringRef 期间（切到滚动模式 / 换书的初始定位）不回写页码，避免初始 pos=0 把当前页重置为第 0 页。
     if (!enteringRef.current && topPage !== pageRef.current) setPageIndex(topPage)
-    const visible = Math.ceil(trackHeight / sh)
-    const topIdx = Math.floor(pos / sh)
-    const start = Math.max(0, topIdx - 3)
-    const end = Math.min(pc - 1, topIdx + visible + 3)
+    const bottomPage = pageFromPos(pos + trackHeight, layout.offsets)
+    const start = Math.max(0, topPage - 3)
+    const end = Math.min(pc - 1, bottomPage + 3)
     setView((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
-  }, [])
+  }, [pageFromPos])
 
   // 从控制器当前状态同步 UI（供尺寸 / 图片变化等被动刷新调用）
   const syncScrollNow = useCallback(() => {
@@ -1101,17 +1273,15 @@ function ComicReader({
     }, 1200)
   }, [])
 
-  // ─── 由容器宽度推算每页固定高度（占位/加载/失败完全一致）───
-  const measureSlotH = useCallback(() => {
+  // ─── 测量内容区宽度（自然高度布局：宽 × 缩放，高按每页真实比例）───
+  const measureContentW = useCallback(() => {
     const el = stitchRef.current
     if (!el) return 0
-    // 容器已 overflow:hidden 且无滚动条，内容宽即 clientWidth
-    const contentW = Math.max(1, el.clientWidth)
-    const h = Math.max(120, Math.round((contentW * zoom) / STITCH_ASPECT))
-    slotHRef.current = h
-    setSlotH(h)
-    return h
-  }, [zoom])
+    const w = Math.max(1, el.clientWidth)
+    contentWRef.current = w
+    setContentW(w)
+    return w
+  }, [])
 
   useEffect(() => {
     if (settings.mode !== 'stitch') return
@@ -1120,9 +1290,9 @@ function ComicReader({
     if (!el) return
     // 尺寸变化：重算页高并更新控制器指标（位置自动夹紧），再同步 UI
     const onResize = () => {
-      const h = measureSlotH()
+      measureContentW()
       const vh = el.clientHeight
-      if (s) s.setMetrics(Math.max(1, pageCountRef.current) * h, vh)
+      if (s) s.setMetrics(Math.max(1, stitchLayoutRef.current.total), vh)
       syncScrollNow()
     }
     window.addEventListener('resize', onResize)
@@ -1136,7 +1306,7 @@ function ComicReader({
       if (ro) ro.disconnect()
       if (scrollbarIdleTimerRef.current) window.clearTimeout(scrollbarIdleTimerRef.current)
     }
-    // 依赖不含 measureSlotH：缩放不应重挂 resize 监听。
+    // 依赖不含 measureContentW：缩放不应重挂 resize 监听。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.mode, syncScrollNow])
 
@@ -1157,12 +1327,12 @@ function ComicReader({
       onFrame: (pos, mx) => { syncScrollFromPos(pos, mx); resetScrollbarIdle() }
     })
     scrollerRef.current = scroller
-    // 初始度量：内容总高 = 页数 × 固定页高；具体位置由下方"进入/切换"effect 定位
-    const h = measureSlotH()
-    scroller.setMetrics(Math.max(1, pageCountRef.current) * h, container.clientHeight)
+    // 初始度量：内容总高 = 各页自然高度之和；具体位置由下方"进入/切换"effect 定位
+    measureContentW()
+    scroller.setMetrics(Math.max(1, stitchLayoutRef.current.total), container.clientHeight)
     return () => { scroller.destroy(); scrollerRef.current = null }
-    // 注意：依赖里不要放 measureSlotH —— 它的身份随 zoom 变化，放进来会导致每次缩放
-    // 都销毁重建 scroller（重置 translateY=0）。缩放只需通过 slotH 状态 → 锚定 effect 按比例重定位。
+    // 注意：依赖里不要放 measureContentW —— 缩放不应销毁重建 scroller（会重置 translateY=0）。
+    // 缩放只需通过 stitchLayout 状态 → 锚定 effect 保持位置。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.mode, syncScrollFromPos, resetScrollbarIdle])
 
@@ -1172,21 +1342,21 @@ function ComicReader({
     const container = stitchRef.current
     const s = scrollerRef.current
     if (!container || !s) return
-    const h = measureSlotH()
     const pc = pageCountRef.current
     const vh = container.clientHeight
     enteringRef.current = true
     requestAnimationFrame(() => {
-      s.setMetrics(Math.max(1, pc) * h, vh)
-      const initPos = Math.min(Math.max(0, pc * h - vh), pageRef.current * h)
+      const layout = stitchLayoutRef.current
+      s.setMetrics(Math.max(1, layout.total), vh)
+      const targetPage = Math.min(Math.max(0, pc - 1), Math.max(0, pageRef.current))
+      const initPos = Math.max(0, Math.min(layout.total - vh, layout.offsets[targetPage] ?? 0))
       s.scrollToImmediate(initPos)
-      const sh = h || 1
-      const topIdx = Math.floor(s.getPos() / sh)
-      const visible = Math.ceil(vh / sh)
-      setView({ start: Math.max(0, topIdx - 3), end: Math.min(pc - 1, topIdx + visible + 3) })
+      const topIdx = pageFromPos(s.getPos(), layout.offsets)
+      const bottomIdx = pageFromPos(s.getPos() + vh, layout.offsets)
+      setView({ start: Math.max(0, topIdx - 3), end: Math.min(pc - 1, bottomIdx + 3) })
       enteringRef.current = false
     })
-    // 依赖不含 measureSlotH：缩放不应重新触发"进入/切换"定位（否则跳回当前页顶）。
+    // 依赖不含 measureContentW：缩放不应重新触发"进入/切换"定位（否则跳回当前页顶）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.mode, currentComicId, pageCount])
 
@@ -1194,34 +1364,38 @@ function ComicReader({
   useLayoutEffect(() => {
     const el = stitchRef.current
     const s = scrollerRef.current
-    if (!el || !s || slotH <= 0) return
-    const pc = pageCountRef.current
-    if (prevSlotHRef.current > 0 && prevSlotHRef.current !== slotH) {
-      // 页高固定 → 内容总高 ≈ pc*slotH；用变更前的比例重新定位，保持视觉位置
-      const vh = el.clientHeight
-      const oldMax = Math.max(0, pc * prevSlotHRef.current - vh)
-      const curPos = s.getPos()
-      const ratio = oldMax > 0 ? curPos / oldMax : 0
-      const newMax = Math.max(0, pc * slotH - vh)
-      s.setMetrics(pc * slotH, vh)
-      s.setTranslateY(-Math.max(0, Math.min(newMax, ratio * newMax)))
-      const sh = slotH
-      const topIdx = Math.floor(s.getPos() / sh)
-      const visible = Math.ceil(vh / sh)
-      setView({ start: Math.max(0, topIdx - 3), end: Math.min(pc - 1, topIdx + visible + 3) })
+    if (!el || !s || stitchLayout.total <= 0) return
+    const vh = el.clientHeight
+    const prev = prevLayoutRef.current
+    const curPos = s.getPos()
+    // 以「当前页 + 页内比例」为锚点：缩放或图片真实高度校正时保持视觉位置不跳
+    let anchorPage = Math.min(Math.max(0, pageRef.current), Math.max(0, pageCount - 1))
+    let anchorRatio = 0
+    if (prev && prev.offsets.length > 1) {
+      const p = pageFromPos(curPos, prev.offsets)
+      const top = prev.offsets[p] ?? 0
+      const h = prev.heights[p] ?? 1
+      anchorPage = p
+      anchorRatio = h > 0 ? Math.min(1, Math.max(0, (curPos - top) / h)) : 0
     }
-    prevSlotHRef.current = slotH
-  }, [slotH, pageCount])
+    s.setMetrics(Math.max(1, stitchLayout.total), vh)
+    const newTop = stitchLayout.offsets[anchorPage] ?? 0
+    const newH = stitchLayout.heights[anchorPage] ?? 1
+    const newMax = Math.max(0, stitchLayout.total - vh)
+    s.setTranslateY(-Math.max(0, Math.min(newMax, newTop + anchorRatio * newH)))
+    prevLayoutRef.current = stitchLayout
+    syncScrollNow()
+  }, [stitchLayout, pageCount, pageFromPos, syncScrollNow])
 
   // ─── 缩放变化：重算页高（会在上面的 layoutEffect 中按比例锚定）───
   useEffect(() => {
     if (settings.mode !== 'stitch') return
-    measureSlotH()
-  }, [settings.mode, zoom, measureSlotH])
+    measureContentW()
+  }, [settings.mode, zoom, measureContentW])
 
   // 说明：窗口化采用「固定高度内层 + 绝对定位页槽」方案（见 JSX）。
-  // scrollHeight 恒等于 pageCount*slotH，与可视窗口无关，因此切换窗口不会改变
-  // 布局、也不改变 scrollTop，无需任何 scrollTop 补偿 —— 彻底消除「多滚一点就自动滚到底」的反馈回路。
+  // 内层高度恒等于各页自然高度之和，与可视窗口无关，因此切换窗口不会改变
+  // 布局、也不改变滚动偏移，无需任何 scrollTop 补偿 —— 彻底消除「多滚一点就自动滚到底」的反馈回路。
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -1286,8 +1460,8 @@ function ComicReader({
       if (s) {
         const pc = pageCountRef.current
         const targetPage = Math.min(pc - 1, Math.max(0, Math.round(r * (pc - 1))))
-        const sh = slotHRef.current || 1
-        s.scrollToImmediate(targetPage * sh)
+        const offsets = stitchLayoutRef.current.offsets
+        s.scrollToImmediate(offsets[targetPage] ?? 0)
       }
       // 拖拽停止一段时间后再加载附近页，拖动过程中不触发 ensureWindow
       seekTimeoutRef.current = window.setTimeout(() => {
@@ -1331,21 +1505,23 @@ function ComicReader({
   // ─── 渲染 ───
   return (
     <div className="reader" ref={readerRef}>
+      {/* 常驻拖拽条：沉浸模式（顶栏隐藏）时也能拖动窗口 */}
+      <div className="reader-drag-strip" aria-hidden="true" />
       <div className={`reader-topbar ${barsVisible ? 'visible' : ''}`}>
-        <button className="reader-back-btn" onClick={onClose} title="返回 (Esc)">
+        <button className="reader-back-btn" onClick={onClose} title={t('reader.backHint')}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
             <path d="M15 18l-6-6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          <span>返回</span>
+          <span>{t('common.back')}</span>
         </button>
         <div className="reader-title" title={title}>{title}</div>
         <div className="reader-win-controls">
-          <button className="reader-win-btn reader-win-btn-min" onClick={handleMinimize} title="最小化">
+          <button className="reader-win-btn reader-win-btn-min" onClick={handleMinimize} title={t('titlebar.minimize')}>
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
               <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
           </button>
-          <button className="reader-win-btn reader-win-btn-max" onClick={handleMaximize} title={isMaximized ? '还原' : '最大化'}>
+          <button className="reader-win-btn reader-win-btn-max" onClick={handleMaximize} title={isMaximized ? t('titlebar.restore') : t('titlebar.maximize')}>
             {isMaximized ? (
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
                 <path d="M3.5 2H9V7.5H8V3.5H3.5V2Z" fill="currentColor" />
@@ -1357,7 +1533,7 @@ function ComicReader({
               </svg>
             )}
           </button>
-          <button className="reader-win-btn reader-win-btn-close" onClick={handleCloseWindow} title="关闭">
+          <button className="reader-win-btn reader-win-btn-close" onClick={handleCloseWindow} title={t('titlebar.close')}>
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
               <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -1370,10 +1546,14 @@ function ComicReader({
         ref={stageRef}
         className="reader-stage"
         onClick={handleStageClick}
+        onPointerDown={onStagePointerDown}
+        onPointerMove={onStagePointerMove}
+        onPointerUp={onStagePointerUp}
+        onPointerCancel={onStagePointerUp}
         style={{ cursor: settings.mode === 'stitch' ? 'default' : 'pointer' }}
       >
         {pageCount === 0 ? (
-          <div className="reader-empty">此漫画暂无页面</div>
+          <div className="reader-empty">{t('reader.empty')}</div>
         ) : settings.mode === 'stitch' ? (
           <div className="reader-stitch-wrapper">
             <div
@@ -1394,15 +1574,16 @@ function ComicReader({
               <div
                 ref={stitchInnerRef}
                 className="reader-stitch-inner"
-                style={{ height: Math.max(1, pageCount) * slotH }}
+                style={{ height: Math.max(1, stitchLayout.total) }}
               >
-                {slotH > 0 && Array.from({ length: Math.max(0, view.end - view.start + 1) }, (_, k) => {
+                {stitchLayout.total > 0 && Array.from({ length: Math.max(0, view.end - view.start + 1) }, (_, k) => {
                   const i = view.start + k
+                  const pageH = stitchLayout.heights[i] ?? 0
                   return (
                     <div
                       key={i}
                       className="reader-stitch-slot"
-                      style={{ top: i * slotH, height: slotH }}
+                      style={{ top: stitchLayout.offsets[i] ?? 0, height: pageH }}
                     >
                       <PageSlot
                         index={i}
@@ -1410,11 +1591,12 @@ function ComicReader({
                         name={`page-${i + 1}`}
                         zoom={zoom}
                         isStitch
-                        slotHeight={slotH}
+                        slotHeight={pageH}
                         showImage
                         failed={failedRef.current.has(i)}
                         onRetry={retryPage}
                         onImgLoad={handleStitchImgLoad}
+                        onAspect={handleStitchAspect}
                       />
                     </div>
                   )
@@ -1474,7 +1656,7 @@ function ComicReader({
           <div className="reader-zoom-toast" key={zoomToast.token}>
             <div className="reader-zoom-toast-inner">
               <span className="reader-zoom-toast-label">
-                {settings.mode === 'stitch' ? '滚动缩放' : '页面缩放'}
+                {settings.mode === 'stitch' ? t('reader.scrollZoom') : t('reader.pageZoom')}
               </span>
               <span className="reader-zoom-toast-value">
                 {Math.round(zoom * 100)}%
@@ -1492,7 +1674,7 @@ function ComicReader({
 
       {debugPanel && (
         <div className="reader-debug-panel">
-          <div className="reader-debug-title">诊断面板 (Ctrl+D 关闭)</div>
+          <div className="reader-debug-title">{t('reader.debugTitle')}</div>
           <div>pageIndex: {pageIndex} / {pageCount}</div>
           <div>mode: {settings.mode}</div>
           <div>tick: {tick}</div>
@@ -1504,7 +1686,7 @@ function ComicReader({
           <div>inFlight: {Array.from(inFlightRef.current).join(', ') || 'none'}</div>
           <div>last ok: {lastResult ? `idx=${lastResult.index} len=${lastResult.len} ${new Date(lastResult.time).toLocaleTimeString()}` : 'none'}</div>
           <div style={{ color: '#ff7b7b' }}>last err: {lastError ? `idx=${lastError.index} ${lastError.msg}` : 'none'}</div>
-          <button onClick={() => retryPage(pageIndex)}>强制重试当前页</button>
+          <button onClick={() => retryPage(pageIndex)}>{t('reader.forceRetry')}</button>
         </div>
       )}
 
@@ -1512,7 +1694,7 @@ function ComicReader({
         <button
           className="reader-bottom-btn"
           onClick={(e) => { e.stopPropagation(); setMiniLibOpen(v => !v); setSettingsOpen(false) }}
-          title="快速换书"
+          title={t('reader.switchComic')}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
             <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
@@ -1560,7 +1742,7 @@ function ComicReader({
           <span
             className="reader-progress-text"
             ref={progressTextRef}
-            title="点击跳转到指定页码"
+            title={t('reader.jumpHint')}
             onClick={(e) => { e.stopPropagation(); jumpOpen ? closeJumpDialog() : openJumpDialog() }}
           />
           {jumpOpen && (
@@ -1569,7 +1751,7 @@ function ComicReader({
               ref={jumpPopoverRef}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="jump-title">跳转页码</div>
+              <div className="jump-title">{t('reader.jumpTitle')}</div>
               <div className="jump-row">
                 <input
                   className="jump-input"
@@ -1587,8 +1769,8 @@ function ComicReader({
                 <span className="jump-total">/ {pageCount}</span>
               </div>
               <div className="jump-actions">
-                <button className="jump-btn" onClick={closeJumpDialog}>取消</button>
-                <button className="jump-btn primary" onClick={handleJump}>跳转</button>
+                <button className="jump-btn" onClick={closeJumpDialog}>{t('common.cancel')}</button>
+                <button className="jump-btn primary" onClick={handleJump}>{t('reader.jump')}</button>
               </div>
             </div>
           )}
@@ -1597,7 +1779,7 @@ function ComicReader({
         <button
           className="reader-bottom-btn"
           onClick={(e) => { e.stopPropagation(); setSettingsOpen(v => !v); setMiniLibOpen(false); setJumpOpen(false) }}
-          title="阅读设置"
+          title={t('reader.settings')}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
             <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z" stroke="currentColor" strokeWidth="1.8" />
@@ -1665,6 +1847,7 @@ function MiniLibrary({
   onClose: () => void
   onOverlayClick?: () => void
 }) {
+  const t = useT()
   const list = useMemo(() => comics.filter(c => !c.hidden), [comics])
 
   return (
@@ -1691,14 +1874,14 @@ function MiniLibrary({
             </div>
           ))}
         </CustomScrollbar>
-        <button className="mini-library-more-btn" onClick={onMore} title="查看更多">
+        <button className="mini-library-more-btn" onClick={onMore} title={t('reader.viewMore')}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
             <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
             <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
             <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
             <rect x="14" y="14" width="7" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
           </svg>
-          <span>更多</span>
+          <span>{t('reader.more')}</span>
         </button>
       </div>
     </>
@@ -1717,13 +1900,14 @@ function GridLibrary({
   onClose: () => void
   onOverlayClick?: () => void
 }) {
+  const t = useT()
   const list = useMemo(() => comics.filter(c => !c.hidden), [comics])
 
   return (
     <div className="grid-library-overlay" onClick={onOverlayClick ?? onClose}>
       <div className="grid-library" onClick={(e) => e.stopPropagation()}>
         <div className="grid-library-header">
-          <span>选择漫画</span>
+          <span>{t('reader.selectComic')}</span>
           <button className="grid-library-close" onClick={onClose}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
               <line x1="6" y1="6" x2="18" y2="18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -1779,12 +1963,17 @@ function SettingsPanel({
   onSetPageFlipIntervalMs: (v: number) => void
   onSetScrollSpeedPxPerSecond: (v: number) => void
 }) {
+  const { t, locale } = useI18n()
   const maxZoomLabel = settings.mode === 'stitch' ? '400%' : '100%'
   const isStitch = settings.mode === 'stitch'
   return (
     <>
       <div className="settings-overlay" onClick={onOverlayClick ?? onClose} />
-      <div className="settings-panel">
+      <div
+        className="settings-panel"
+        data-locale={locale}
+        style={{ minWidth: `${SETTINGS_PANEL_MIN_WIDTH[locale] ?? 320}px` }}
+      >
         {/* ── 自动连播（独立模块，在阅读设置上方）── */}
         <div className={`autoplay-section ${autoPlayExpanded ? 'expanded' : ''}`}>
           <div
@@ -1795,11 +1984,11 @@ function SettingsPanel({
               onToggleAutoPlayExpand()
             }}
           >
-            <span className="autoplay-title">自动连播</span>
+            <span className="autoplay-title">{t('reader.autoplay')}</span>
             <button
               className={`autoplay-switch ${autoPlayEnabled ? 'active' : ''}`}
               onClick={(e) => { e.stopPropagation(); onToggleAutoPlay() }}
-              title={autoPlayEnabled ? '当前开启' : '当前关闭'}
+              title={autoPlayEnabled ? t('reader.enabled') : t('reader.disabled')}
             >
               <span className="autoplay-switch-thumb" />
             </button>
@@ -1821,7 +2010,7 @@ function SettingsPanel({
             <div className="autoplay-body">
               {isStitch ? (
                 <div className="autoplay-row">
-                  <span className="autoplay-label">滚动速度</span>
+                  <span className="autoplay-label">{t('reader.scrollSpeed')}</span>
                   <div className="autoplay-control">
                     <input
                       type="range"
@@ -1836,7 +2025,7 @@ function SettingsPanel({
                 </div>
               ) : (
                 <div className="autoplay-row">
-                  <span className="autoplay-label">翻页间隔</span>
+                  <span className="autoplay-label">{t('reader.flipInterval')}</span>
                   <div className="autoplay-control">
                     <input
                       type="range"
@@ -1855,7 +2044,7 @@ function SettingsPanel({
         </div>
 
         <div className="settings-row">
-          <span className="settings-label">阅读模式</span>
+          <span className="settings-label">{t('reader.mode')}</span>
           <div className="settings-btns">
             {(['single', 'double', 'stitch'] as const).map(m => (
               <button
@@ -1863,14 +2052,14 @@ function SettingsPanel({
                 className={`settings-btn ${settings.mode === m ? 'active' : ''}`}
                 onClick={() => onUpdate('mode', m)}
               >
-                {m === 'single' ? '单页' : m === 'double' ? '双页' : '滚动'}
+                {m === 'single' ? t('reader.single') : m === 'double' ? t('reader.double') : t('reader.stitch')}
               </button>
             ))}
           </div>
         </div>
 
         <div className="settings-row">
-          <span className="settings-label">翻页动效</span>
+          <span className="settings-label">{t('reader.turnAnimation')}</span>
           <div className="settings-btns">
             {(['flip', 'slide', 'none'] as const).map(a => (
               <button
@@ -1878,95 +2067,115 @@ function SettingsPanel({
                 className={`settings-btn ${settings.animation === a ? 'active' : ''}`}
                 onClick={() => onUpdate('animation', a)}
               >
-                {a === 'flip' ? '仿真' : a === 'slide' ? '滑入' : '无'}
+                {a === 'flip' ? t('reader.flipShort') : a === 'slide' ? t('reader.slide') : t('reader.none')}
               </button>
             ))}
           </div>
         </div>
 
         <div className="settings-row">
-          <span className="settings-label">页面填充</span>
+          <span className="settings-label">{t('reader.pageFill')}</span>
           <div className="settings-btns">
             {(['contain', 'cover'] as const).map(f => (
               <button
                 key={f}
                 className={`settings-btn ${settings.pageFill === f ? 'active' : ''}`}
                 onClick={() => onUpdate('pageFill', f)}
-                title={f === 'contain' ? '保持比例，可能有黑边' : '占满容器，可能裁剪'}
+                title={f === 'contain' ? t('reader.containHint') : t('reader.coverHint')}
               >
-                {f === 'contain' ? '适应' : '填充'}
+                {f === 'contain' ? t('reader.contain') : t('reader.cover')}
               </button>
             ))}
           </div>
         </div>
 
         <div className="settings-row">
-          <span className="settings-label">页面顺序</span>
+          <span className="settings-label">{t('reader.pageOrder')}</span>
           <div className="settings-btns">
             <button
               className={`settings-btn ${settings.pageOrder === 'normal' ? 'active' : ''}`}
               onClick={() => onUpdate('pageOrder', 'normal')}
-              title="普通模式（左翻）"
-            >普通</button>
+              title={t('reader.normalHint')}
+            >{t('reader.normal')}</button>
             <button
               className={`settings-btn ${settings.pageOrder === 'japanese' ? 'active' : ''}`}
               onClick={() => onUpdate('pageOrder', 'japanese')}
-              title="日式模式（右翻）"
-            >日式</button>
+              title={t('reader.japaneseHint')}
+            >{t('reader.japanese')}</button>
           </div>
         </div>
 
         <div className="settings-row">
-          <span className="settings-label" title="滚轮与方向键翻页方向">滚轮逻辑</span>
+          <span className="settings-label" title={t('reader.wheelLogicHint')}>{t('reader.wheelLogic')}</span>
           <div className="settings-btns">
             <button
               className={`settings-btn ${settings.wheelScrollDirection === 'downNext' ? 'active' : ''}`}
               onClick={() => onUpdate('wheelScrollDirection', 'downNext')}
-              title="滚轮向下 / ↓键下一页"
-            >下滚翻页</button>
+              title={t('reader.wheelDownHint')}
+            >{t('reader.downNext')}</button>
             <button
               className={`settings-btn ${settings.wheelScrollDirection === 'upNext' ? 'active' : ''}`}
               onClick={() => onUpdate('wheelScrollDirection', 'upNext')}
-              title="滚轮向上 / ↑键下一页"
-            >上滚翻页</button>
+              title={t('reader.wheelUpHint')}
+            >{t('reader.upNext')}</button>
+          </div>
+        </div>
+
+        <div className="settings-row settings-row-zoom">
+          <span className="settings-label" title={t('reader.zoomLimitHint', { max: maxZoomLabel })}>{t('reader.zoom')}</span>
+          <div className="settings-btns settings-btns-zoom">
+            <div className="settings-btn-line">
+              <button className="settings-btn" onClick={() => onAdjustZoom(-0.1)}>−</button>
+              <span className="settings-value">{Math.round(currentZoom * 100)}%</span>
+              <button className="settings-btn" onClick={() => onAdjustZoom(0.1)}>+</button>
+            </div>
+            <div className="settings-btn-line">
+              {settings.mode === 'stitch' && (
+                <button className="settings-btn" onClick={onResetZoom} title={t('reader.fitWidthHint')}>{t('reader.fitWidth')}</button>
+              )}
+              <button className="settings-btn" onClick={onResetZoom} title={t('reader.resetZoomHint')}>{t('common.reset')}</button>
+            </div>
           </div>
         </div>
 
         <div className="settings-row">
-          <span className="settings-label" title={`当前模式上限 ${maxZoomLabel}`}>缩放</span>
-          <div className="settings-btns">
-            <button className="settings-btn" onClick={() => onAdjustZoom(-0.1)}>−</button>
-            <span className="settings-value">{Math.round(currentZoom * 100)}%</span>
-            <button className="settings-btn" onClick={() => onAdjustZoom(0.1)}>+</button>
-            <button className="settings-btn" onClick={onResetZoom} title="重置缩放">重置</button>
-          </div>
-        </div>
-
-        <div className="settings-row">
-          <span className="settings-label">小页码</span>
+          <span className="settings-label">{t('reader.smallPageNumber')}</span>
           <div className="settings-btns">
             <button
               className={`settings-btn ${settings.showPageNumber ? 'active' : ''}`}
               onClick={() => onUpdate('showPageNumber', true)}
-            >显示</button>
+            >{t('common.show')}</button>
             <button
               className={`settings-btn ${!settings.showPageNumber ? 'active' : ''}`}
               onClick={() => onUpdate('showPageNumber', false)}
-            >隐藏</button>
+            >{t('common.hide')}</button>
           </div>
         </div>
 
         <div className="settings-row">
-          <span className="settings-label" title="仅在滚动模式下生效">滚动条</span>
+          <span className="settings-label" title={t('reader.scrollbarHint')}>{t('reader.scrollbar')}</span>
           <div className="settings-btns">
             <button
               className={`settings-btn ${!settings.hideScrollbar ? 'active' : ''}`}
               onClick={() => onUpdate('hideScrollbar', false)}
-            >显示</button>
+            >{t('common.show')}</button>
             <button
               className={`settings-btn ${settings.hideScrollbar ? 'active' : ''}`}
               onClick={() => onUpdate('hideScrollbar', true)}
-            >隐藏</button>
+            >{t('common.hide')}</button>
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <span className="settings-label" title={t('reader.scrollStepHint')}>{t('reader.scrollStep')}</span>
+          <div className="settings-btns">
+            {[120, 200, 320].map((v) => (
+              <button
+                key={v}
+                className={`settings-btn ${settings.stitchScrollStep === v ? 'active' : ''}`}
+                onClick={() => onUpdate('stitchScrollStep', v)}
+              >{v}</button>
+            ))}
           </div>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useT } from '../i18n'
 import './TitleBar.css'
 
 interface TitleBarProps {
@@ -7,6 +8,7 @@ interface TitleBarProps {
 }
 
 function TitleBar({ onEnterImmersive, onGoHome }: TitleBarProps) {
+  const t = useT()
   const [isMaximized, setIsMaximized] = useState(false)
   const w = window as any
   const api = w.electronAPI?.window ?? w.windowAPI
@@ -44,8 +46,8 @@ function TitleBar({ onEnterImmersive, onGoHome }: TitleBarProps) {
         <button
           className="titlebar-btn titlebar-btn-immersive"
           onClick={onEnterImmersive}
-          aria-label="进入沉浸模式"
-          title="进入沉浸模式"
+          aria-label={t('titlebar.enterImmersive')}
+          title={t('titlebar.enterImmersive')}
         >
           <svg width="20" height="20" viewBox="0 0 16 16" fill="none">
             <path d="M3 3H13V13H3Z" stroke="currentColor" strokeWidth="1" />
@@ -56,7 +58,7 @@ function TitleBar({ onEnterImmersive, onGoHome }: TitleBarProps) {
         <button
           className="titlebar-btn titlebar-btn-minimize"
           onClick={handleMinimize}
-          aria-label="最小化"
+          aria-label={t('titlebar.minimize')}
         >
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
             <line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -65,7 +67,7 @@ function TitleBar({ onEnterImmersive, onGoHome }: TitleBarProps) {
         <button
           className="titlebar-btn titlebar-btn-maximize"
           onClick={handleMaximize}
-          aria-label="最大化"
+          aria-label={isMaximized ? t('titlebar.restore') : t('titlebar.maximize')}
         >
           {isMaximized ? (
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
@@ -81,7 +83,7 @@ function TitleBar({ onEnterImmersive, onGoHome }: TitleBarProps) {
         <button
           className="titlebar-btn titlebar-btn-close"
           onClick={handleClose}
-          aria-label="关闭"
+          aria-label={t('titlebar.close')}
         >
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
             <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />

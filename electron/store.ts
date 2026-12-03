@@ -21,7 +21,10 @@ const FILE_MAP: Record<string, string> = {
   'easycomic:reader-settings': 'reader-settings.json',
   'easycomic:sidebar-order': 'sidebar-order.json',
   'easycomic:sort-type': 'sort-type.json',
-  'easycomic:dismissed': 'dismissed-dialogs.json'
+  'easycomic:dismissed': 'dismissed-dialogs.json',
+  'easycomic:language': 'easycomic_language.json',
+  'easycomic:manual-order': 'easycomic_manual-order.json',
+  'easycomic:cover-fix-v1': 'easycomic_cover-fix-v1.json'
 }
 
 function getStoreDir(): string {

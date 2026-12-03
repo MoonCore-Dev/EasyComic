@@ -10,7 +10,25 @@ import type { Comic } from '../types/comic'
 const coverCache = new Map<string, string>()
 const MAX_COVER_CACHE = 200
 
-function readCoverCache(id: string): string | undefined {
+// ── 封面解析计时（仅开发模式输出，用于定位"书库空白很久"）──
+const coverT0 = typeof performance !== 'undefined' ? performance.now() : Date.now()
+let coverDoneCount = 0
+function coverLog(label: string, id: string) {
+  if (import.meta.env.DEV) {
+    coverDoneCount++
+    console.log(`[EasyComic][cover] #${coverDoneCount} +${Math.round(performance.now() - coverT0)}ms ${label} ${id}`)
+  }
+}
+
+/** 本次会话内封面自愈失败的书：避免每次进书库都重复 openComic（如 TIFF） */
+const coverSelfHealFailed = new Set<string>()
+/** 自愈进行中的去重：StrictMode 双跑 / 同一本书多处渲染只发起一次 load */
+const coverSelfHealInFlight = new Map<string, Promise<string | null>>()
+/** 磁盘封面读取去重：同一本书被书架/搜索/背景同时渲染时只发一次 IPC */
+const coverDiskInFlight = new Map<string, Promise<string | null>>()
+
+
+export function readCoverCache(id: string): string | undefined {
   const hit = coverCache.get(id)
   if (hit !== undefined) {
     // LRU：命中后移到末尾
@@ -20,7 +38,7 @@ function readCoverCache(id: string): string | undefined {
   return hit
 }
 
-function writeCoverCache(id: string, dataUrl: string) {
+export function writeCoverCache(id: string, dataUrl: string) {
   if (coverCache.has(id)) coverCache.delete(id)
   coverCache.set(id, dataUrl)
   while (coverCache.size > MAX_COVER_CACHE) {
@@ -33,9 +51,32 @@ function writeCoverCache(id: string, dataUrl: string) {
 export function invalidateCoverCache(id?: string) {
   if (id) {
     coverCache.delete(id)
+    coverDiskInFlight.delete(id)
   } else {
     coverCache.clear()
+    coverDiskInFlight.clear()
   }
+}
+
+/** 读取磁盘封面（共享缓存 + 并发去重），失败返回 null 由调用方继续兜底。 */
+export async function getCoverDataUrl(api: any, id: string, coverPath: string): Promise<string | null> {
+  const cached = readCoverCache(id)
+  if (cached) return cached
+  const existing = coverDiskInFlight.get(id)
+  if (existing) return existing
+  const pending = (async () => {
+    try {
+      const dataUrl = await api.getCover(coverPath)
+      if (dataUrl) writeCoverCache(id, dataUrl)
+      return (dataUrl as string) ?? null
+    } catch {
+      return null
+    } finally {
+      coverDiskInFlight.delete(id)
+    }
+  })()
+  coverDiskInFlight.set(id, pending)
+  return pending
 }
 
 /**
@@ -45,7 +86,20 @@ export function invalidateCoverCache(id?: string) {
 async function makeThumb(dataUrl: string, maxSize = 480): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image()
-    img.onload = () => {
+    let settled = false
+    // 兜底超时：不支持的图片格式（如 TIFF）某些情况下 onerror 不触发，避免 Promise 永久挂起
+    const timer = window.setTimeout(() => {
+      if (settled) return
+      settled = true
+      reject(new Error('缩略图解码超时'))
+    }, 8000)
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      fn()
+    }
+    img.onload = () => finish(() => {
       const scale = Math.min(1, maxSize / Math.max(img.width, img.height))
       const w = Math.max(1, Math.round(img.width * scale))
       const h = Math.max(1, Math.round(img.height * scale))
@@ -63,8 +117,8 @@ async function makeThumb(dataUrl: string, maxSize = 480): Promise<string> {
       } catch (e) {
         reject(e)
       }
-    }
-    img.onerror = () => reject(new Error('缩略图解码失败'))
+    })
+    img.onerror = () => finish(() => reject(new Error('缩略图解码失败')))
     img.src = dataUrl
   })
 }
@@ -101,13 +155,20 @@ export function CoverResolver({
 
     const resolve = async () => {
       const api = (window as any).electronAPI?.comic
+      // 0) 内存缓存命中：直接使用，避免重复 IPC（重渲染/重挂载时不再产生请求）
+      const cached = readCoverCache(comic.id)
+      if (!cancelled && cached) {
+        setSrc(cached)
+        coverLog('memory', comic.id)
+        return
+      }
       // 1) 优先磁盘缓存
       if (comic.coverPath && api?.getCover) {
         try {
-          const dataUrl = await api.getCover(comic.coverPath)
+          const dataUrl = await getCoverDataUrl(api, comic.id, comic.coverPath)
           if (!cancelled && dataUrl) {
-            writeCoverCache(comic.id, dataUrl)
             setSrc(dataUrl)
+            coverLog('disk', comic.id)
             return
           }
         } catch {
@@ -118,18 +179,31 @@ export function CoverResolver({
       if (!cancelled && comic.coverDataUrl) {
         writeCoverCache(comic.id, comic.coverDataUrl)
         setSrc(comic.coverDataUrl)
+        coverLog('legacy', comic.id)
         return
       }
-      // 3) 自愈：从源文件恢复
-      if (!cancelled && comic.sourcePath && api?.load) {
+      // 3) 自愈：从源文件恢复（失败后本会话不再重试，避免反复 openComic）
+      if (!cancelled && comic.sourcePath && api?.load && !coverSelfHealFailed.has(comic.id)) {
         try {
-          const result = await api.load(comic.sourcePath)
-          // 懒加载架构下 LoadComicResult 不再返回 pages，首图由 firstPage 提供
-          const first = result?.firstPage?.dataUrl
+          let pending = coverSelfHealInFlight.get(comic.id)
+          if (!pending) {
+            pending = (async () => {
+              const result = await api.load(comic.sourcePath as string)
+              // 懒加载架构下 LoadComicResult 不再返回 pages，首图由 firstPage 提供
+              return result?.firstPage?.dataUrl ?? null
+            })()
+            coverSelfHealInFlight.set(comic.id, pending)
+            void pending.then(
+              () => coverSelfHealInFlight.delete(comic.id),
+              () => coverSelfHealInFlight.delete(comic.id)
+            )
+          }
+          const first = await pending
           if (!cancelled && first) {
             // 立即显示原图，保证封面可见
             writeCoverCache(comic.id, first)
             setSrc(first)
+            coverLog('self-heal firstPage', comic.id)
             // 尝试生成磁盘缩略图缓存
             try {
               const thumb = await makeThumb(first)
@@ -145,12 +219,18 @@ export function CoverResolver({
                   writeCoverCache(comic.id, d)
                   setSrc(d)
                 }
+                coverLog('self-heal saved', comic.id)
               }
             } catch (e) {
+              coverSelfHealFailed.add(comic.id)
               console.warn('[EasyComic] 封面自愈缩略图生成失败（已用原图兜底）:', (e as Error)?.message ?? e)
             }
+          } else {
+            coverSelfHealFailed.add(comic.id)
+            coverLog('self-heal no firstPage', comic.id)
           }
         } catch (e) {
+          coverSelfHealFailed.add(comic.id)
           console.warn('[EasyComic] 封面自愈加载源失败:', (e as Error)?.message ?? e)
         }
       }

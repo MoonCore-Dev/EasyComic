@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useState, useEffect } from 'react'
 import { usePersisted } from '../comic/usePersisted'
+import { useT } from '../i18n'
 
 export type ToastType = 'info' | 'success' | 'warning' | 'error'
 
@@ -60,6 +61,7 @@ export function useToast() {
 }
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const t = useT()
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [confirmVisible, setConfirmVisible] = useState(false)
@@ -152,15 +154,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   checked={dontShowAgain}
                   onChange={(e) => setDontShowAgain(e.target.checked)}
                 />
-                <span>今日不再提示</span>
+                <span>{t('toast.dontShowAgain')}</span>
               </label>
             )}
             <div className="confirm-actions">
               <button className="confirm-btn confirm-btn-cancel" onClick={handleCancel}>
-                {confirm.cancelText || '取消'}
+                {confirm.cancelText || t('common.cancel')}
               </button>
               <button className="confirm-btn confirm-btn-ok" onClick={handleConfirm}>
-                {confirm.confirmText || '确定'}
+                {confirm.confirmText || t('common.confirm')}
               </button>
             </div>
           </div>

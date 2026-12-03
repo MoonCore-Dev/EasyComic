@@ -195,6 +195,39 @@
   transition: transform 0.2s ease;
   display: flex;
   flex-direction: column;
+  position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: 180px 280px;
+}
+
+/* 拖拽排序：指示线放在两本封面之间的间隙，高度与封面一致 */
+.comic-cover-wrap {
+  position: relative;
+}
+.comic-card.is-drop-before .comic-cover-wrap::before,
+.comic-card.is-drop-after .comic-cover-wrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: #6B8AFE;
+  box-shadow: 0 0 8px rgba(107, 138, 254, 0.85);
+  pointer-events: none;
+  z-index: 3;
+}
+/* 线中心精确落在两列间隙的中间：间隔的一半 + 线宽的一半 */
+.comic-card.is-drop-before .comic-cover-wrap::before {
+  left: calc(var(--grid-gap, 24px) / -2 - 1.5px);
+}
+.comic-card.is-drop-after .comic-cover-wrap::after {
+  right: calc(var(--grid-gap, 24px) / -2 - 1.5px);
+}
+.comic-card.is-dragging { opacity: 0.45; cursor: grabbing; }
+
+.comic-card[draggable="true"] {
+  cursor: grab;
 }
 
 .comic-card:hover {
@@ -225,6 +258,35 @@
   color: rgba(233, 232, 239, 0.85);
   font-size: calc(36px * var(--card-scale, 1));
   font-weight: 700;
+  overflow: hidden;
+}
+
+/* 封面加载中：轻微流光扫描，明确表示"正在加载"而非卡死 */
+.comic-cover-placeholder::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgba(233, 232, 239, 0.08) 42%,
+    transparent 64%
+  );
+  transform: translateX(-100%);
+  animation: cover-shimmer 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes cover-shimmer {
+  0% { transform: translateX(-100%); }
+  60%, 100% { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comic-cover-placeholder::after {
+    animation: none;
+    opacity: 0;
+  }
 }
 
 .comic-progress-bar {

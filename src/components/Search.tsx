@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import type { Comic } from '../types/comic'
 import { useToast } from '../store/toast'
 import { useHomeSettings } from '../comic/useHomeSettings'
+import { useT } from '../i18n'
 import { CoverResolver } from './CoverResolver'
 import ComicGrid from './ComicGrid'
 import BackdropLayer from './BackdropLayer'
@@ -22,6 +23,7 @@ interface ContextMenuState {
 }
 
 function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchProps) {
+  const t = useT()
   const { settings: homeSettings } = useHomeSettings()
   const [keyword, setKeyword] = useState('')
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
@@ -66,10 +68,10 @@ function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchPro
   const handleRemove = async (comicId: string) => {
     const comic = comics.find(c => c.id === comicId)
     const ok = await showConfirm({
-      title: '确认移除',
-      message: `确认将「${comic?.title ?? '此漫画'}」从书库移除？\n(不会删除电脑上的原文件)`,
-      confirmText: '移除',
-      cancelText: '取消',
+      title: t('search.removeTitle'),
+      message: t('search.removeMessage', { title: comic?.title ?? t('common.thisComic') }),
+      confirmText: t('common.remove'),
+      cancelText: t('common.cancel'),
       dismissibleId: 'remove-comic'
     })
     if (ok) {
@@ -88,9 +90,9 @@ function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchPro
       <BackdropLayer comic={hoveredComic} enabled={homeSettings.backdropBlurEnabled} />
       <div className="library-toolbar">
         <div className="library-toolbar-title">
-          搜索
+          {t('search.title')}
           {keyword.trim() && (
-            <span className="library-count">{results.length} 个结果</span>
+            <span className="library-count">{t('search.results', { count: results.length })}</span>
           )}
         </div>
         <div className="library-toolbar-actions">
@@ -103,13 +105,13 @@ function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchPro
               ref={inputRef}
               type="text"
               className="search-input"
-              placeholder="搜索漫画名称…"
+              placeholder={t('search.placeholder')}
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               autoFocus
             />
             {keyword.trim() && (
-              <button className="search-clear-btn" onClick={handleClear} title="清除">
+              <button className="search-clear-btn" onClick={handleClear} title={t('common.clear')}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
                   <line x1="6" y1="6" x2="18" y2="18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
                   <line x1="18" y1="6" x2="6" y2="18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -129,8 +131,8 @@ function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchPro
                 <line x1="17" y1="17" x2="22" y2="22" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
             </div>
-            <p className="library-empty-text">输入关键字开始搜索</p>
-            <p className="library-empty-hint">支持按漫画名称进行模糊搜索</p>
+            <p className="library-empty-text">{t('search.startTitle')}</p>
+            <p className="library-empty-hint">{t('search.startHint')}</p>
           </div>
         ) : results.length === 0 ? (
           <div className="library-empty">
@@ -140,8 +142,8 @@ function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchPro
                 <line x1="17" y1="17" x2="22" y2="22" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
               </svg>
             </div>
-            <p className="library-empty-text">未找到匹配的漫画</p>
-            <p className="library-empty-hint">没有包含「{keyword}」的漫画</p>
+            <p className="library-empty-text">{t('search.emptyTitle')}</p>
+            <p className="library-empty-hint">{t('search.emptyHint', { keyword })}</p>
           </div>
         ) : (
           <ComicGrid>
@@ -179,8 +181,8 @@ function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchPro
                 </div>
                 {comic.pageCount > 0 && (
                   <div className="comic-meta">
-                    {comic.pageCount} 页
-                    {comic.progress >= 1 && <span className="comic-badge-done">已读完</span>}
+                    {t('common.pages', { count: comic.pageCount })}
+                    {comic.progress >= 1 && <span className="comic-badge-done">{t('library.done')}</span>}
                     {comic.progress > 0 && comic.progress < 1 && (
                       <span className="comic-badge-progress">
                         {Math.round(comic.progress * 100)}%
@@ -212,7 +214,7 @@ function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchPro
               <circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" />
               <path d="M21 15l-5-5L5 21" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            更换封面
+            {t('search.changeCover')}
           </button>
           {onRemoveComic && (
             <button
@@ -222,7 +224,7 @@ function Search({ comics, onOpenComic, onChangeCover, onRemoveComic }: SearchPro
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
                 <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              从书库移除(保留文件)
+              {t('search.removeComic')}
             </button>
           )}
         </div>

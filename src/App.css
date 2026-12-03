@@ -416,6 +416,8 @@
   border: 1px solid rgba(233, 232, 239, 0.08);
   background: rgba(233, 232, 239, 0.03);
   transition: background 0.15s, border-color 0.15s;
+  content-visibility: auto;
+  contain-intrinsic-size: 84px;
 }
 
 .import-manage-item:hover {

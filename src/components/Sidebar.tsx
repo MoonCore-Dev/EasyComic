@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { ViewType } from '../types/comic'
 import { usePersisted } from '../comic/usePersisted'
+import { useI18n } from '../i18n'
 import './Sidebar.css'
 
 interface SidebarProps {
@@ -14,7 +15,7 @@ interface SidebarProps {
 
 interface MenuItem {
   view: ViewType
-  label: string
+  labelKey: string
   icon: React.ReactNode
 }
 
@@ -23,7 +24,7 @@ const STORAGE_KEY = 'easycomic:sidebar-order'
 const defaultMenuItems: MenuItem[] = [
   {
     view: 'library',
-    label: '书库',
+    labelKey: 'nav.library',
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
         <path d="M4 4h6v16H4V4z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
@@ -34,7 +35,7 @@ const defaultMenuItems: MenuItem[] = [
   },
   {
     view: 'recent',
-    label: '最近阅读',
+    labelKey: 'nav.recent',
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
         <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
@@ -44,7 +45,7 @@ const defaultMenuItems: MenuItem[] = [
   },
   {
     view: 'search',
-    label: '搜索',
+    labelKey: 'nav.search',
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
         <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="1.8" />
@@ -54,7 +55,7 @@ const defaultMenuItems: MenuItem[] = [
   },
   {
     view: 'import',
-    label: '导入漫画文件夹',
+    labelKey: 'nav.import',
     icon: (
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
         <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
@@ -67,7 +68,7 @@ const defaultMenuItems: MenuItem[] = [
 
 const settingsItem: MenuItem = {
   view: 'settings',
-  label: '设置',
+  labelKey: 'nav.settings',
   icon: (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
       <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z" stroke="currentColor" strokeWidth="1.8" />
@@ -87,6 +88,7 @@ function restoreOrder(storedViews: ViewType[] | null | undefined): MenuItem[] {
   }
 
 function Sidebar({ currentView, onViewChange, isImmersive, onExitImmersive, onFirstViewChange, settingsOpen }: SidebarProps) {
+  const { t } = useI18n()
   const { value: storedViews, setValue: setStoredViews } = usePersisted<ViewType[]>(STORAGE_KEY, defaultMenuItems.map(i => i.view))
   const [items, setItems] = useState<MenuItem[]>(() => restoreOrder(storedViews as ViewType[] | undefined))
 
@@ -199,12 +201,12 @@ function Sidebar({ currentView, onViewChange, isImmersive, onExitImmersive, onFi
           <button
             className="sidebar-btn sidebar-btn-exit-immersive"
             onClick={onExitImmersive}
-            aria-label="退出沉浸模式"
+            aria-label={t('nav.exitImmersive')}
           >
             <svg width="22" height="22" viewBox="0 0 16 16" fill="none">
               <rect x="3" y="3" width="10" height="10" stroke="currentColor" strokeWidth="1.5" />
             </svg>
-            <span className="sidebar-tooltip">退出沉浸模式</span>
+            <span className="sidebar-tooltip">{t('nav.exitImmersive')}</span>
           </button>
         )}
         <SidebarButton
@@ -243,6 +245,7 @@ function SidebarButton({
   'data-btn-key': dataBtnKey
 }: SidebarButtonProps) {
   const [hovered, setHovered] = useState(false)
+  const { t } = useI18n()
 
   return (
     <button
@@ -257,7 +260,7 @@ function SidebarButton({
       data-btn-key={dataBtnKey}
     >
       {item.icon}
-      {hovered && <span className="sidebar-tooltip">{item.label}</span>}
+      {hovered && <span className="sidebar-tooltip">{t(item.labelKey)}</span>}
     </button>
   )
 }

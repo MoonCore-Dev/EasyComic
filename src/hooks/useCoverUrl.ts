@@ -1,26 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { Comic } from '../types/comic'
+import { getCoverDataUrl, readCoverCache, writeCoverCache } from '../components/CoverResolver'
 
-const coverCache = new Map<string, string>()
-const MAX_COVER_CACHE = 200
-
-function readCoverCache(id: string): string | undefined {
-  const hit = coverCache.get(id)
-  if (hit !== undefined) {
-    coverCache.delete(id)
-    coverCache.set(id, hit)
-  }
-  return hit
-}
-
-function writeCoverCache(id: string, dataUrl: string) {
-  if (coverCache.has(id)) coverCache.delete(id)
-  coverCache.set(id, dataUrl)
-  while (coverCache.size > MAX_COVER_CACHE) {
-    const first = coverCache.keys().next().value
-    if (first !== undefined) coverCache.delete(first)
-  }
-}
+/** 本次会话内自愈失败的书：避免悬停/重渲染时反复 openComic */
+const coverSelfHealFailed = new Set<string>()
 
 async function makeThumb(dataUrl: string, maxSize = 480): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -69,11 +52,16 @@ export function useCoverUrl(comic: Comic | null | undefined): string | null {
 
     const resolve = async () => {
       const api = (window as any).electronAPI?.comic
+      // 内存缓存命中：直接使用，避免重复 IPC
+      const cached = readCoverCache(comic.id)
+      if (!cancelled && cached) {
+        setSrc(cached)
+        return
+      }
       if (comic.coverPath && api?.getCover) {
         try {
-          const dataUrl = await api.getCover(comic.coverPath)
+          const dataUrl = await getCoverDataUrl(api, comic.id, comic.coverPath)
           if (!cancelled && dataUrl) {
-            writeCoverCache(comic.id, dataUrl)
             setSrc(dataUrl)
             return
           }
@@ -86,7 +74,7 @@ export function useCoverUrl(comic: Comic | null | undefined): string | null {
         setSrc(comic.coverDataUrl)
         return
       }
-      if (!cancelled && comic.sourcePath && api?.load) {
+      if (!cancelled && comic.sourcePath && api?.load && !coverSelfHealFailed.has(comic.id)) {
         try {
           const result = await api.load(comic.sourcePath)
           const first = result?.firstPage?.dataUrl
@@ -108,6 +96,7 @@ export function useCoverUrl(comic: Comic | null | undefined): string | null {
             }
           }
         } catch (e) {
+          coverSelfHealFailed.add(comic.id)
           console.warn('[EasyComic] 背景封面加载源失败:', (e as Error)?.message ?? e)
         }
       }

@@ -113,9 +113,9 @@ function inferFileType(sourcePath: string, isFolder: boolean, descriptors: PageD
     const label = extToFileTypeLabel(ext)
     counts.set(label, (counts.get(label) ?? 0) + 1)
   }
-  if (counts.size === 0) return '图片文件夹'
+  if (counts.size === 0) return 'IMAGES'
   const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])
-  if (sorted.length > 1 && sorted[0][1] === sorted[1][1]) return '混合'
+  if (sorted.length > 1 && sorted[0][1] === sorted[1][1]) return 'MIXED'
   return sorted[0][0]
 }
 
@@ -194,7 +194,7 @@ function escapeXml(s: string): string {
 function makePlaceholderPage(index: number, name: string): ComicPage {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1200">
     <rect width="800" height="1200" fill="#2A2A2E"/>
-    <text x="400" y="580" text-anchor="middle" font-size="24" fill="#888">图片损坏</text>
+    <text x="400" y="580" text-anchor="middle" font-size="24" fill="#888">Image unavailable</text>
     <text x="400" y="620" text-anchor="middle" font-size="14" fill="#666">${escapeXml(path.basename(name))}</text>
   </svg>`
   return { index, name, dataUrl: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}` }
@@ -293,12 +293,25 @@ export function setPdfRenderer(renderer: PdfRenderer) {
   pdfRenderer = renderer
 }
 
+// TIFF 同样由主进程内的隐藏 BrowserWindow 解码（Chromium 的 <img> 不支持 TIFF）
+export interface TiffRenderer {
+  /** 返回 TIFF 页数（支持多页 TIFF） */
+  openTiff(filePath: string): Promise<{ pageCount: number }>
+  renderTiffPage(filePath: string, index: number): Promise<ComicPage>
+}
+
+let tiffRenderer: TiffRenderer | null = null
+export function setTiffRenderer(renderer: TiffRenderer) {
+  tiffRenderer = renderer
+}
+
 // ─── 页描述符 ───
 type PageDescriptor =
   | { kind: 'file'; path: string; name: string }
   | { kind: 'zipEntry'; zip: JSZip; name: string }
   | { kind: 'pdf'; name: string }
   | { kind: 'fb2'; ext: string; b64: string; name: string }
+  | { kind: 'tiff'; path: string; name: string }
 
 interface OpenedComic {
   source: string
@@ -543,6 +556,8 @@ function buildFb2Descriptors(filePath: string): { descriptors: PageDescriptor[];
   while ((match = regex.exec(content)) !== null) {
     const ext = match[1].toLowerCase()
     const b64 = match[2].replace(/\s/g, '')
+    // 跳过空占位 binary（部分 FB2 用 <binary id="__dummy" ...></binary> 声明 content-type）
+    if (!b64) continue
     descriptors.push({ kind: 'fb2', ext, b64, name: `image-${idx + 1}.${ext}` })
     idx++
   }
@@ -588,6 +603,13 @@ async function openComicInternal(sourcePath: string): Promise<OpenedComic> {
     const r = await buildFileDescriptors(sourcePath); descriptors = r.descriptors; tempDirs = r.tempDirs
   }
 
+  // TIFF：Chromium 无法解码，交给隐藏渲染窗口用 UTIF 解码（支持多页 TIFF）
+  if (descriptors.length === 1 && descriptors[0].kind === 'file' && /\.(tif|tiff)$/i.test(sourcePath)) {
+    if (!tiffRenderer) throw new Error('TIFF 渲染器未初始化：主进程尚未创建隐藏渲染窗口。')
+    const { pageCount } = await tiffRenderer.openTiff(sourcePath)
+    descriptors = Array.from({ length: pageCount }, (_, i) => ({ kind: 'tiff' as const, path: sourcePath, name: `page-${i + 1}.png` }))
+  }
+
   if (descriptors.length === 0) throw new Error('未找到可识别的图片页')
 
   const fileType = inferFileType(sourcePath, isFolder, descriptors)
@@ -618,6 +640,10 @@ export async function getPage(sourcePath: string, index: number): Promise<ComicP
   if (!opened || index < 0 || index >= opened.descriptors.length) return null
   const d = opened.descriptors[index]
   try {
+    if (d.kind === 'tiff') {
+      if (!tiffRenderer) throw new Error('TIFF 渲染器未初始化')
+      return await tiffRenderer.renderTiffPage(d.path, index)
+    }
     if (d.kind === 'file') {
       const buf = fs.readFileSync(d.path)
       return { index, name: path.basename(d.path), dataUrl: toBase64(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), mimeFromExt(path.extname(d.path))) }

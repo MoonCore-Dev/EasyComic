@@ -13,6 +13,7 @@ import { useComicLibrary } from './comic/useComicLibrary'
 import { flushPendingWrites } from './comic/usePersisted'
 import { useHomeSettings } from './comic/useHomeSettings'
 import { ToastProvider, useToast } from './store/toast'
+import { useI18n } from './i18n'
 import type { ViewType, LoadedComic, Comic } from './types/comic'
 import './App.css'
 
@@ -57,6 +58,7 @@ function groupComics(allComics: Comic[]): { batches: BatchGroup[]; singles: Comi
 }
 
 function AppInner() {
+  const { t } = useI18n()
   const [currentView, setCurrentView] = useState<ViewType>('library')
   const [isImmersive, setIsImmersive] = useState(false)
   const [homeView, setHomeView] = useState<ViewType>('library')
@@ -150,8 +152,8 @@ function AppInner() {
     if (paths.length === 0) {
       showToast(
         isDemo
-          ? '演示模式下浏览器无法访问本地文件，请运行 npm run electron:dev 使用拖拽导入。'
-          : '未识别到可导入的内容，请将漫画文件或文件夹拖入窗口。',
+          ? t('app.demoDragHint')
+          : t('app.dropUnrecognized'),
         'warning'
       )
       return
@@ -162,7 +164,7 @@ function AppInner() {
         await importFromSource(p)
       }
     })()
-  }, [importFromSource, isDemo, showToast])
+  }, [importFromSource, isDemo, showToast, t])
 
   const handleFirstViewChange = useCallback((view: ViewType) => {
     setHomeView(view)
@@ -187,7 +189,7 @@ function AppInner() {
     loadTokenRef.current = token
     const newLoading = {
       id,
-      title: target?.title ?? '正在加载…',
+      title: target?.title ?? t('common.loading'),
       cover: target?.coverPath ?? target?.coverDataUrl
     }
     loadingRef.current = newLoading
@@ -346,13 +348,13 @@ function AppInner() {
       )}
       {/* ═══ 加载中：覆盖全屏，左上角可打断返回 ═══ */}
       {loading && !reading && (
-        <div className="reader-loader-wrap" ref={loaderWrapRef} role="dialog" aria-label="加载中">
+        <div className="reader-loader-wrap" ref={loaderWrapRef} role="dialog" aria-label={t('common.loading')}>
           {/* 加载背景：复用主页悬停剪影同一套机制，显示对应漫画封面虚化背景 */}
           <BackdropLayer comic={allComics.find((c) => c.id === loading.id) ?? null} />
           <button
             className="reader-loader-back"
             type="button"
-            title="取消加载 (Esc)"
+            title={t('app.cancelLoading')}
             // 同时挂 onMouseDown + onClick；onMouseDown 保证即使 onClick 被 drag/合成层吞掉也能取消
             onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); handleCancelLoading() }}
             onClick={(e) => { e.preventDefault(); handleCancelLoading() }}
@@ -360,7 +362,7 @@ function AppInner() {
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
               <path d="M15 18l-6-6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span>返回</span>
+            <span>{t('common.back')}</span>
           </button>
           <div className="reader-loader-inner">
             <div className="reader-loader-spinner" aria-hidden="true">
@@ -374,7 +376,7 @@ function AppInner() {
               </svg>
             </div>
             <div className="reader-loader-title">{loading.title}</div>
-            <div className="reader-loader-sub">正在准备内容…</div>
+            <div className="reader-loader-sub">{t('app.preparing')}</div>
           </div>
         </div>
       )}
@@ -446,8 +448,8 @@ function AppInner() {
                         <path d="M12 16V4m0 0L7 9m5-5l5 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                         <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                       </svg>
-                      <div className="import-drop-text">将漫画文件或文件夹拖到此处导入</div>
-                      <div className="import-drop-hint">支持 CBZ / ZIP / PDF / EPUB 及图片文件夹等</div>
+                      <div className="import-drop-text">{t('import.dropText')}</div>
+                      <div className="import-drop-hint">{t('import.dropHint')}</div>
                     </div>
                   </div>
                 )}
@@ -455,8 +457,8 @@ function AppInner() {
                   <div className="import-view-header">
                   <div className="import-view-title-row">
                     <div>
-                      <h2 className="import-view-title">导入漫画</h2>
-                      <p className="import-view-desc">选择本地文件夹或单个漫画文件添加到书库，也可以直接把文件拖进窗口</p>
+                      <h2 className="import-view-title">{t('import.title')}</h2>
+                      <p className="import-view-desc">{t('import.description')}</p>
                     </div>
                     <div className="import-info-wrap">
                       <button
@@ -465,7 +467,7 @@ function AppInner() {
                           const el = document.getElementById('import-info-popover')
                           if (el) el.classList.toggle('import-info-visible')
                         }}
-                        title="查看支持的格式"
+                        title={t('import.viewFormats')}
                       >
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
                           <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.6" />
@@ -474,9 +476,9 @@ function AppInner() {
                         </svg>
                       </button>
                       <div id="import-info-popover" className="import-info-popover">
-                        <div className="import-info-popover-title">支持的漫画格式</div>
+                        <div className="import-info-popover-title">{t('import.supportedFormats')}</div>
                         <div className="import-info-section">
-                          <div className="import-info-section-title">归档压缩包</div>
+                          <div className="import-info-section-title">{t('import.archives')}</div>
                           <div className="import-formats">
                             <span className="import-format-tag">CBZ / ZIP</span>
                             <span className="import-format-tag">CBR / RAR</span>
@@ -485,7 +487,7 @@ function AppInner() {
                           </div>
                         </div>
                         <div className="import-info-section">
-                          <div className="import-info-section-title">文档格式</div>
+                          <div className="import-info-section-title">{t('import.documents')}</div>
                           <div className="import-formats">
                             <span className="import-format-tag">PDF</span>
                             <span className="import-format-tag">EPUB</span>
@@ -493,7 +495,7 @@ function AppInner() {
                           </div>
                         </div>
                         <div className="import-info-section">
-                          <div className="import-info-section-title">图片格式</div>
+                          <div className="import-info-section-title">{t('import.images')}</div>
                           <div className="import-formats">
                             <span className="import-format-tag">JPG</span>
                             <span className="import-format-tag">PNG</span>
@@ -505,9 +507,9 @@ function AppInner() {
                           </div>
                         </div>
                         <div className="import-info-section">
-                          <div className="import-info-section-title">文件夹漫画</div>
+                          <div className="import-info-section-title">{t('import.folderComics')}</div>
                           <div className="import-formats">
-                            <span className="import-format-tag">图片文件夹</span>
+                            <span className="import-format-tag">{t('import.imageFolder')}</span>
                           </div>
                         </div>
                       </div>
@@ -528,8 +530,8 @@ function AppInner() {
                       </svg>
                     </div>
                     <div className="import-card-text">
-                      <div className="import-card-title">导入漫画文件夹</div>
-                      <div className="import-card-hint">扫描文件夹内的所有漫画（压缩包 / 图片文件夹）</div>
+                      <div className="import-card-title">{t('import.folderCardTitle')}</div>
+                      <div className="import-card-hint">{t('import.folderCardHint')}</div>
                     </div>
                   </button>
                   <button
@@ -544,25 +546,25 @@ function AppInner() {
                       </svg>
                     </div>
                     <div className="import-card-text">
-                      <div className="import-card-title">打开漫画文件</div>
-                      <div className="import-card-hint">选择单个 CBZ / ZIP / PDF / EPUB 等文件</div>
+                      <div className="import-card-title">{t('import.fileCardTitle')}</div>
+                      <div className="import-card-hint">{t('import.fileCardHint')}</div>
                     </div>
                   </button>
                 </div>
                 {loadingSource && (
                   <div className="import-loading">
                     <div className="import-loading-spinner" />
-                    <span>正在导入：{loadingSource}</span>
+                    <span>{t('import.importing', { source: loadingSource })}</span>
                   </div>
                 )}
 
                 {/* 已导入管理列表 */}
                 <div className="import-section">
                   <div className="import-section-header">
-                    <h3 className="import-section-title">已导入 ({allComics.length})</h3>
+                    <h3 className="import-section-title">{t('import.importedCount', { count: allComics.length })}</h3>
                   </div>
                   {allComics.length === 0 ? (
-                    <div className="import-empty">尚未导入任何漫画</div>
+                    <div className="import-empty">{t('import.empty')}</div>
                   ) : (
                     <CustomScrollbar className="import-manage-scroll" contentClassName="import-manage-list">
                       {/* 文件夹批量导入 */}
@@ -578,8 +580,8 @@ function AppInner() {
                               {getBasename(g.batchSource)}
                             </div>
                             <div className="import-manage-meta">
-                              {g.allHidden && <span className="import-manage-hidden-tag">已隐藏</span>}
-                              <span>{g.items.length} 本漫画</span>
+                              {g.allHidden && <span className="import-manage-hidden-tag">{t('library.hidden')}</span>}
+                              <span>{t('import.bookCount', { count: g.items.length })}</span>
                               <span className="import-manage-path" title={g.batchSource}>
                                 {g.batchSource}
                               </span>
@@ -589,7 +591,7 @@ function AppInner() {
                             <button
                               className={`import-manage-btn ${g.allHidden ? 'is-active' : ''}`}
                               onClick={() => toggleBatchHidden(g.batchSource)}
-                              title={g.allHidden ? '在书库中显示全部' : '在书库中隐藏全部'}
+                              title={g.allHidden ? t('library.showAllInLibrary') : t('library.hideAllInLibrary')}
                             >
                               <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
                                 {g.allHidden ? (
@@ -610,15 +612,15 @@ function AppInner() {
                               className="import-manage-btn import-manage-btn-danger"
                               onClick={async () => {
                                 const ok = await showConfirm({
-                                  title: '确认移除',
-                                  message: `确认移除文件夹「${g.batchSource}」中的 ${g.items.length} 本漫画？`,
-                                  confirmText: '移除',
-                                  cancelText: '取消',
+                                  title: t('library.removeConfirmTitle'),
+                                  message: t('import.removeFolderMessage', { source: g.batchSource, count: g.items.length }),
+                                  confirmText: t('common.remove'),
+                                  cancelText: t('common.cancel'),
                                   dismissibleId: 'remove-batch'
                                 })
                                 if (ok) removeBatch(g.batchSource)
                               }}
-                              title="移除整个文件夹"
+                              title={t('import.removeFolderTitle')}
                             >
                               <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
                                 <path d="M3 6h18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -651,9 +653,9 @@ function AppInner() {
                           <div className="import-manage-info">
                             <div className="import-manage-title" title={c.title}>{c.title}</div>
                             <div className="import-manage-meta">
-                              {c.hidden && <span className="import-manage-hidden-tag">已隐藏</span>}
-                              <span>{c.pageCount} 页</span>
-                              {c.isFolder && <span className="import-manage-folder-tag">{c.fileType || '文件夹'}</span>}
+                              {c.hidden && <span className="import-manage-hidden-tag">{t('library.hidden')}</span>}
+                              <span>{t('common.pages', { count: c.pageCount })}</span>
+                              {c.isFolder && <span className="import-manage-folder-tag">{c.fileType || 'IMAGES'}</span>}
                               {c.sourcePath && (
                                 <span className="import-manage-path" title={c.sourcePath}>
                                   {c.sourcePath}
@@ -665,7 +667,7 @@ function AppInner() {
                             <button
                               className={`import-manage-btn ${c.hidden ? 'is-active' : ''}`}
                               onClick={() => toggleHidden(c.id)}
-                              title={c.hidden ? '在书库中显示' : '在书库中隐藏'}
+                              title={c.hidden ? t('library.showInLibrary') : t('library.hideInLibrary')}
                             >
                               <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
                                 {c.hidden ? (
@@ -686,15 +688,15 @@ function AppInner() {
                               className="import-manage-btn import-manage-btn-danger"
                               onClick={async () => {
                                 const ok = await showConfirm({
-                                  title: '确认移除',
-                                  message: `确认移除「${c.title}」？`,
-                                  confirmText: '移除',
-                                  cancelText: '取消',
+                                  title: t('library.removeConfirmTitle'),
+                                  message: t('import.removeComicMessage', { title: c.title }),
+                                  confirmText: t('common.remove'),
+                                  cancelText: t('common.cancel'),
                                   dismissibleId: 'remove-comic'
                                 })
                                 if (ok) removeComic(c.id)
                               }}
-                              title="从书库移除"
+                              title={t('import.removeFromLibrary')}
                             >
                               <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
                                 <path d="M3 6h18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -711,7 +713,7 @@ function AppInner() {
 
                 {isDemo && (
                   <p className="placeholder-hint">
-                    演示模式下浏览器无法访问本地文件系统。请运行 <code>npm run electron:dev</code> 使用导入功能。
+                    {t('import.demoHint')} <code>npm run electron:dev</code>
                   </p>
                 )}
                 </CustomScrollbar>

@@ -4,6 +4,7 @@ import type { LoadComicResult, ScannedComicFile } from '../vite-env.d'
 import { useToast } from '../store/toast'
 import { usePersisted, clearAllPersisted } from './usePersisted'
 import { invalidateCoverCache } from '../components/CoverResolver'
+import { useT, type TFn } from '../i18n'
 
 function getBasename(filePath: string): string {
   const parts = filePath.replace(/\\/g, '/').split('/')
@@ -23,12 +24,19 @@ function stripTitleExtension(title: string, sourcePath?: string): string {
   return title
 }
 
+function normalizeStoredFileType(label?: string): string | undefined {
+  if (!label) return label
+  if (label === '图片文件夹' || label === '文件夹' || label.toLowerCase() === 'folder') return 'IMAGES'
+  if (label === '混合' || label.toLowerCase() === 'mixed') return 'MIXED'
+  return label
+}
+
 function getFileTypeLabel(sourcePath: string): string {
   const lower = sourcePath.toLowerCase().replace(/\\/g, '/')
   const hasExt = /\.[^.]+$/.test(lower)
 
   // 无扩展名 → 文件夹（实际格式由主进程在加载时推断，刷新后即可显示如 PNG/JPG 等）
-  if (!hasExt) return '文件夹'
+  if (!hasExt) return 'IMAGES'
 
   const ext = lower.substring(lower.lastIndexOf('.'))
   const map: Record<string, string> = {
@@ -72,11 +80,14 @@ export function useComicLibrary() {
   const { value: removed, setValue: setRemoved, initialized: removedInitialized } = usePersisted<string[]>(REMOVED_KEY, [])
   // READ_KEY 只作为 write-only 的缓存，无需读
   const { setValue: setProgressCache } = usePersisted<{ id: string; pageIndex: number; total: number; at: number } | null>(READ_KEY, null)
+  // 一次性封面修复标记：FB2/TIFF 在解码缺陷修复前的封面是占位/偏色图，需清掉重新生成
+  const { value: coverFixMigrated, setValue: setCoverFixMigrated } = usePersisted<boolean>('easycomic:cover-fix-v1', false)
   // 纯内存 UI 状态（不持久化）
   const [loadingSource, setLoadingSource] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
 
   const { showToast, showConfirm } = useToast()
+  const t = useT()
 
   // 迁移：为旧漫画添加 addedAt 字段
   useEffect(() => {
@@ -128,6 +139,26 @@ export function useComicLibrary() {
     }
   }, [comics, setComics])
 
+  // 一次性迁移：清掉 FB2 / TIFF 的旧封面（占位图或偏色图），由 CoverResolver 重新生成正确封面
+  useEffect(() => {
+    if (!comicsInitialized || coverFixMigrated) return
+    setCoverFixMigrated(true)
+    const affected = comics.filter(
+      (c) => (c.fileType === 'FB2' || c.fileType === 'TIFF') && !!c.coverPath && !c.customCover
+    )
+    if (affected.length === 0) return
+    const api = getComicApi()
+    ;(async () => {
+      for (const c of affected) {
+        try { await (api as any)?.deleteCover?.(c.coverPath) } catch { /* ignore */ }
+      }
+      invalidateCoverCache()
+      setComics((prev) =>
+        prev.map((c) => (affected.some((a) => a.id === c.id) ? { ...c, coverPath: undefined } : c))
+      )
+    })()
+  }, [comicsInitialized, coverFixMigrated, comics, setComics, setCoverFixMigrated])
+
   // 监听封面自愈事件：CoverResolver 从源文件恢复封面后，把 coverPath 持久化回书库，
   // 避免每次打开书库都重新 load 整本漫画。
   useEffect(() => {
@@ -145,9 +176,9 @@ export function useComicLibrary() {
   const demoComics: Comic[] = [
     {
       id: 'demo_1',
-      title: '示例漫画：夏日祭典',
+      title: t('demo.summerFestival'),
       sourcePath: '',
-      coverDataUrl: createDemoCover('夏', '#6B8AFE', '#FFC9C9'),
+      coverDataUrl: createDemoCover(t('demo.summerFestival').charAt(0), '#6B8AFE', '#FFC9C9', t('demo.coverCaption')),
       pageCount: 42,
       progress: 0.24,
       lastReadAt: Date.now() - 86400000 * 2,
@@ -155,9 +186,9 @@ export function useComicLibrary() {
     },
     {
       id: 'demo_2',
-      title: '示例漫画：街角咖啡店',
+      title: t('demo.cornerCafe'),
       sourcePath: '',
-      coverDataUrl: createDemoCover('Café', '#8B5CF6', '#A7F3D0'),
+      coverDataUrl: createDemoCover(t('demo.cornerCafe').charAt(0), '#8B5CF6', '#A7F3D0', t('demo.coverCaption')),
       pageCount: 68,
       progress: 0.7,
       lastReadAt: Date.now() - 3600000,
@@ -165,9 +196,9 @@ export function useComicLibrary() {
     },
     {
       id: 'demo_3',
-      title: '示例漫画：星河之旅',
+      title: t('demo.galaxyJourney'),
       sourcePath: '',
-      coverDataUrl: createDemoCover('星', '#06B6D4', '#1E2020'),
+      coverDataUrl: createDemoCover(t('demo.galaxyJourney').charAt(0), '#06B6D4', '#1E2020', t('demo.coverCaption')),
       pageCount: 120,
       progress: 0,
       lastReadAt: 0,
@@ -177,8 +208,12 @@ export function useComicLibrary() {
 
   const normalizedComics: Comic[] = useMemo(() => {
     const base = isDemo() && comics.length === 0 ? demoComics : comics
-    return base.map((c) => ({ ...c, title: stripTitleExtension(c.title, c.sourcePath) }))
-  }, [comics])
+    return base.map((c) => ({
+      ...c,
+      title: stripTitleExtension(c.title, c.sourcePath),
+      fileType: normalizeStoredFileType(c.fileType)
+    }))
+  }, [comics, t])
 
   const allComics: Comic[] = normalizedComics
   const visibleComics: Comic[] = allComics.filter((c) => !c.hidden)
@@ -269,14 +304,14 @@ export function useComicLibrary() {
   const changeCover = useCallback(async (id: string): Promise<boolean> => {
     const api = getComicApi()
     if (!api) {
-      showToast('请在 Electron 环境下运行以使用更换封面功能。', 'warning')
+      showToast(t('library.electronCoverHint'), 'warning')
       return false
     }
     const result = await api.pickCoverImage()
     if (!result) return false
     const coverPath = await generateCoverPath(api, id, result.dataUrl)
     if (!coverPath) {
-      showToast('封面保存失败，请重试。', 'error')
+      showToast(t('library.coverSaveFailed'), 'error')
       return false
     }
     invalidateCoverCache(id)
@@ -288,20 +323,20 @@ export function useComicLibrary() {
       return next
     })
     return true
-  }, [setComics, showToast])
+  }, [setComics, showToast, t])
 
   const importFromSource = useCallback(async (sourcePath: string): Promise<Comic | null> => {
     const api = getComicApi()
     if (!api) {
-      showToast('请在 Electron 环境下运行以使用真实导入功能。', 'warning')
+      showToast(t('library.electronImportHint'), 'warning')
       return null
     }
     if (removed.includes(sourcePath)) {
       const ok = await showConfirm({
-        title: '重新加入书库？',
-        message: '此漫画之前曾从书库移除，是否重新加入书库？',
-        confirmText: '加入',
-        cancelText: '取消',
+        title: t('library.readdTitle'),
+        message: t('library.readdMessage'),
+        confirmText: t('library.join'),
+        cancelText: t('common.cancel'),
         dismissibleId: 're-add-comic'
       })
       if (!ok) return null
@@ -331,7 +366,7 @@ export function useComicLibrary() {
           try {
             const result: LoadComicResult = await api.load(file.path)
             if (result.pageCount === 0) {
-              errors.push(`${getBasename(file.path)}: 未找到图片页`)
+              errors.push(t('library.noImagePages', { name: getBasename(file.path) }))
               continue
             }
             const id = genId()
@@ -351,16 +386,16 @@ export function useComicLibrary() {
               fileType: result.fileType || getFileTypeLabel(file.path)
             })
           } catch (e: any) {
-            errors.push(`${getBasename(file.path)}: ${e?.message ?? '加载失败'}`)
+            errors.push(t('library.loadFailedNamed', { name: getBasename(file.path), error: e?.message ?? t('library.loadFailed') }))
           }
         }
 
         if (skipped.length > 0) {
           const ok = await showConfirm({
-            title: '重新加入书库？',
-            message: `检测到 ${skipped.length} 本之前被移除的漫画${imported.length > 0 ? `，已有 ${imported.length} 本新增导入` : ''}，是否将这些移除的漫画也重新加入书库？`,
-            confirmText: '全部加入',
-            cancelText: '跳过',
+            title: t('library.readdTitle'),
+            message: t('library.readdBatchMessage', { count: skipped.length }),
+            confirmText: t('library.joinAll'),
+            cancelText: t('library.skip'),
             dismissibleId: 're-add-batch'
           })
           if (ok) {
@@ -388,7 +423,7 @@ export function useComicLibrary() {
                   })
                 }
               } catch (e: any) {
-                errors.push(`${getBasename(filePath)}: ${e?.message ?? '加载失败'}`)
+                errors.push(t('library.loadFailedNamed', { name: getBasename(filePath), error: e?.message ?? t('library.loadFailed') }))
               }
             }
           }
@@ -401,16 +436,16 @@ export function useComicLibrary() {
             return [...fresh, ...prev]
           })
                     if (errors.length > 0) {
-            showToast(`成功导入 ${imported.length} 本，但 ${errors.length} 本失败（如：${errors[0]}）`, 'warning')
+            showToast(t('library.importPartial', { imported: imported.length, errors: errors.length, error: errors[0] }), 'warning')
           } else {
-            showToast(`成功导入 ${imported.length} 本漫画${skipped.length > 0 ? `（含 ${skipped.length} 本重新加入）` : ''}`, 'success')
+            showToast(skipped.length > 0 ? t('library.importSuccessWithReadded', { imported: imported.length, readded: skipped.length }) : t('library.importSuccess', { imported: imported.length }), 'success')
           }
           return imported[0]
         }
         if (errors.length > 0) {
-          showToast(`导入失败: ${errors[0]}`, 'error')
+          showToast(t('library.importFailed', { error: errors[0] }), 'error')
         } else {
-          showToast('文件夹内未找到可导入的漫画文件。', 'warning')
+          showToast(t('library.folderNoComics'), 'warning')
         }
         return null
       }
@@ -418,7 +453,7 @@ export function useComicLibrary() {
       // 无扫描结果：作为单本导入
       const result: LoadComicResult = await api.load(sourcePath)
       if (result.pageCount === 0) {
-        showToast('未找到可识别的图片页。', 'warning')
+        showToast(t('library.noRecognizedPages'), 'warning')
         return null
       }
       const isFolder = result.isFolder
@@ -441,20 +476,20 @@ export function useComicLibrary() {
         if (dup) return prev
         return [newComic, ...prev]
       })
-      showToast(`成功导入「${result.title}」`, 'success')
+      showToast(t('library.importedTitle', { title: result.title }), 'success')
       return newComic
     } catch (e: any) {
-      showToast('导入失败：' + (e?.message ?? String(e)), 'error')
+      showToast(t('library.openFailed', { error: e?.message ?? String(e) }), 'error')
       return null
     } finally {
       setLoadingSource(null)
     }
-  }, [removed, unmarkRemovedSource, showToast, showConfirm, setComics, setRemoved])
+  }, [removed, unmarkRemovedSource, showToast, showConfirm, setComics, setRemoved, t])
 
   const openImportDialog = useCallback(async (): Promise<Comic | null> => {
     const api = getComicApi()
     if (!api) {
-      showToast('请在 Electron 环境下运行以使用真实导入功能。', 'warning')
+      showToast(t('library.electronImportHint'), 'warning')
       return null
     }
     const folder = await api.pickFolder()
@@ -464,29 +499,29 @@ export function useComicLibrary() {
       return importFromSource(file)
     }
     return importFromSource(folder)
-  }, [importFromSource, showToast])
+  }, [importFromSource, showToast, t])
 
   const importFromFolder = useCallback(async (): Promise<Comic | null> => {
     const api = getComicApi()
     if (!api) {
-      showToast('请在 Electron 环境下运行以使用真实导入功能。', 'warning')
+      showToast(t('library.electronImportHint'), 'warning')
       return null
     }
     const folder = await api.pickFolder()
     if (!folder) return null
     return importFromSource(folder)
-  }, [importFromSource, showToast])
+  }, [importFromSource, showToast, t])
 
   const importFromFile = useCallback(async (): Promise<Comic | null> => {
     const api = getComicApi()
     if (!api) {
-      showToast('请在 Electron 环境下运行以使用真实导入功能。', 'warning')
+      showToast(t('library.electronImportHint'), 'warning')
       return null
     }
     const file = await api.pickFile()
     if (!file) return null
     return importFromSource(file)
-  }, [importFromSource, showToast])
+  }, [importFromSource, showToast, t])
 
   const loadComicForReading = useCallback(async (id: string): Promise<LoadedComic | null> => {
     const comic = visibleComics.find((c) => c.id === id)
@@ -499,15 +534,21 @@ export function useComicLibrary() {
     if (!api) return null
     setLoadingSource(comic.sourcePath)
     try {
-      await api.load(comic.sourcePath) // 触发主进程 openComic（解析页结构 + 缓存），失败在此抛出
+      const loaded = await api.load(comic.sourcePath) // 触发主进程 openComic（解析页结构 + 缓存），失败在此抛出
+      // 用主进程最新解析结果校正页数（如 FB2 跳过空占位后页数变化），避免阅读器越界导致"加载失败"
+      const freshPageCount = loaded?.pageCount
+      if (typeof freshPageCount === 'number' && freshPageCount > 0 && freshPageCount !== comic.pageCount) {
+        setComics((prev) => prev.map((c) => (c.id === comic.id ? { ...c, pageCount: freshPageCount } : c)))
+        return { comic: { ...comic, pageCount: freshPageCount } }
+      }
       return { comic }
     } catch (e: any) {
-      showToast('打开失败：' + (e?.message ?? String(e)), 'error')
+      showToast(t('library.openFailed', { error: e?.message ?? String(e) }), 'error')
       return null
     } finally {
       setLoadingSource(null)
     }
-  }, [visibleComics, showToast])
+  }, [visibleComics, showToast, setComics, t])
 
   const refreshAll = useCallback(async (): Promise<void> => {
     if (isDemo()) {
@@ -549,7 +590,7 @@ export function useComicLibrary() {
             try {
               const result: LoadComicResult = await api.load(file.path)
               if (result.pageCount === 0) {
-                errors.push(`${getBasename(file.path)}: 未找到图片页`)
+                errors.push(t('library.noImagePages', { name: getBasename(file.path) }))
                 continue
               }
               const id = genId()
@@ -570,11 +611,11 @@ export function useComicLibrary() {
               })
               existingPaths.add(result.source)
             } catch (e: any) {
-              errors.push(`${getBasename(file.path)}: ${e?.message ?? '加载失败'}`)
+              errors.push(t('library.loadFailedNamed', { name: getBasename(file.path), error: e?.message ?? t('library.loadFailed') }))
             }
           }
         } catch (e: any) {
-          errors.push(`${folder}: 扫描失败`)
+          errors.push(t('library.scanFailedNamed', { name: folder }))
         }
       }
 
@@ -614,17 +655,17 @@ export function useComicLibrary() {
       }
 
       if (errors.length > 0) {
-        showToast(`刷新完成：新增 ${imported.length} 本，${errors.length} 个错误（如：${errors[0]}）`, 'warning')
+        showToast(t('library.refreshPartial', { imported: imported.length, errors: errors.length, error: errors[0] }), 'warning')
       } else if (imported.length > 0) {
-        showToast(`刷新完成：新增导入 ${imported.length} 本漫画`, 'success')
+        showToast(t('library.refreshSuccess', { imported: imported.length }), 'success')
       } else {
-        showToast('已扫描所有来源，未发现新增漫画', 'info')
+        showToast(t('library.refreshNone'), 'info')
       }
     } finally {
       setLoadingSource(null)
       setIsRefreshing(false)
     }
-  }, [comics, removed, setComics, showToast])
+  }, [comics, removed, setComics, showToast, t])
 
   // ═══ 清空所有用户数据：磁盘文件 → localStorage → 内存缓存 → 显式写默认值 ═══
   const clearAllData = useCallback(async (): Promise<boolean> => {
@@ -721,7 +762,7 @@ async function generateCoverPath(api: any, id: string, firstPageDataUrl: string 
   }
 }
 
-function createDemoCover(label: string, colorTop: string, colorBottom: string): string {
+function createDemoCover(label: string, colorTop: string, colorBottom: string, caption: string): string {
   const w = 320
   const h = 480
   const svg = `
@@ -740,20 +781,20 @@ function createDemoCover(label: string, colorTop: string, colorBottom: string): 
         font-size="${Math.floor(h * 0.13)}" fill="rgba(255,255,255,0.92)">${label}</text>
   <text x="50%" y="${h * 0.62}" dominant-baseline="middle" text-anchor="middle"
         font-family="Segoe UI, system-ui, sans-serif" font-weight="500"
-        font-size="${Math.floor(h * 0.04)}" fill="rgba(255,255,255,0.7)">EasyComic · 演示封面</text>
+        font-size="${Math.floor(h * 0.04)}" fill="rgba(255,255,255,0.7)">EasyComic · ${caption}</text>
 </svg>`.trim()
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
 
-export function createDemoPage(title: string, page: number, total: number, _coverDataUrl?: string): string {
+export function createDemoPage(title: string, page: number, total: number, _coverDataUrl: string | undefined, t: TFn): string {
   const w = 900
   const h = 1280
-  const header = `${title} · 第 ${page} / ${total} 页`
+  const header = t('demo.pageHeader', { title, page, total })
   const tips = [
-    '← / → 翻页，空格/PageDown 下一页，Esc 返回书库',
-    '点击画面左侧 35% 上一页，右侧 35% 下一页',
-    '演示模式：导入真实漫画后将显示真实内容',
-    '支持格式：CBZ / ZIP / CBT / TAR / PDF / 图片文件夹'
+    t('demo.tipKeys'),
+    t('demo.tipClick'),
+    t('demo.tipDemo'),
+    t('demo.tipFormats')
   ]
   const pattern = tips[(page - 1) % tips.length]
   const svg = `
