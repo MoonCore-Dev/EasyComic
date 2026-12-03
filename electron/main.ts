@@ -15,6 +15,19 @@ function bootLog(label: string): void {
 }
 bootLog('main module loaded')
 
+// ── 便携版数据目录：将用户数据保存在可执行文件旁的 EasyComicData 中 ──
+const portableExecutableDir = process.env.PORTABLE_EXECUTABLE_DIR?.trim()
+if (portableExecutableDir) {
+  const portableUserData = path.join(portableExecutableDir, 'EasyComicData')
+  try {
+    fs.mkdirSync(portableUserData, { recursive: true })
+    app.setPath('userData', portableUserData)
+    bootLog(`portable userData: ${portableUserData}`)
+  } catch (err: any) {
+    console.warn('[EasyComic] portable data directory unavailable, using default userData:', err?.message ?? err)
+  }
+}
+
 // ═══════════════════════════════════════════
 // 崩溃 / 异常日志（FB1 加固：用户偶发启动失败时用于定位）
 // 位置：%APPDATA%/EasyComic/logs/crash-YYYY-MM-DD.log

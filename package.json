@@ -55,6 +55,12 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
@@ -64,7 +70,11 @@
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": true,
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "artifactName": "EasyComic-Setup-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "EasyComic-Portable-${version}-${arch}.${ext}"
     }
   },
   "allowScripts": {}

@@ -35,6 +35,7 @@ EasyComic is a fully local Windows comic reader. Your comic files, reading progr
 - Fixed TIFF color casts, JPEG-in-TIFF decoding and FB2 cover/content reading.
 - Improved startup speed, cover loading, long-image memory usage and reader stability.
 - Added crash logs, load-failure retry and a startup loading screen.
+- Added both installer and portable Windows release packages.
 
 ---
 
@@ -116,11 +117,12 @@ The title bar, library, search, recent reading, import screen, reader, settings,
 - No account registration.
 - Comic files, reading progress and settings are never uploaded.
 - Update checking is the only optional network feature.
-- User data is stored by default in:
+- Installed-version user data is stored by default in:
 
 `%APPDATA%\EasyComic\user-data\`
 
-- Uninstalling the application does not automatically delete user data.
+- Portable-version user data is stored in the `EasyComicData\` folder next to the executable.
+- Uninstalling the installed version does not automatically delete user data.
 
 ---
 
@@ -129,12 +131,20 @@ The title bar, library, search, recent reading, import screen, reader, settings,
 ### Option 1: Download the installer (recommended for most users)
 
 1. Open the [Releases page](https://github.com/MoonCore-Dev/EasyComic/releases).
-2. Download the latest `EasyComic Setup 2.0.0.exe`.
+2. Download `EasyComic-Setup-2.0.0-x64.exe`.
 3. Double-click to install.
+
+### Option 2: Download the portable version
+
+1. Download `EasyComic-Portable-2.0.0-x64.exe`.
+2. Place it in a writable folder and run it directly. No installation is required.
+3. The portable build creates an `EasyComicData\` folder next to the executable. Library data, covers, reading progress and settings are stored there. Move the executable together with this folder when migrating.
+
+> Do not place the portable build in a read-only folder or a system directory that requires administrator access; otherwise the app falls back to the default user-data directory.
 
 > ⚠️ The project does not have a paid code-signing certificate, so Windows may show a SmartScreen warning on first launch. Choose **More info → Run anyway**. The project is open source and the code can be reviewed.
 
-### Option 2: Run from source (developers)
+### Option 3: Run from source (developers)
 
 ```bash
 git clone https://github.com/MoonCore-Dev/EasyComic.git
@@ -148,7 +158,7 @@ Build a production release:
 ```bash
 npm run build
 npm run electron:build
-# The installer is written to release/
+# Installer and portable builds are written to release/
 ```
 
 ---
@@ -186,6 +196,7 @@ npm run electron:build
 - ✅ Natural sorting and manual drag-and-drop library ordering
 - ✅ Batch import, hiding and removal management
 - ✅ 11 interface locales and system-language following
+- ✅ Installer and portable builds
 - ✅ Crash logs, error pages and retry handling
 - ✅ Fully local operation with no user-data uploads
 
